@@ -1,0 +1,32 @@
+{
+  "name": "selftube-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p .",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/compress": "^9.3.1",
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/static": "^11.0.0",
+    "@node-rs/argon2": "^2.2.2",
+    "fast-xml-parser": "^5.12.1",
+    "fastify": "^5.12.8",
+    "postgres": "^4.2.0",
+    "undici": "^8.14.1",
+    "yauzl": "^3.4.0",
+    "youtubei.js": "^18.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/yauzl": "^3.4.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

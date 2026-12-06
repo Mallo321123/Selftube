@@ -1,0 +1,426 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { request } from 'undici';
+import { config } from '../config.js';
+import { TtlCache } from '../util/cache.js';
+import { yt, ytDispatcher, resetYt } from './client.js';
+
+const execFileP = promisify(execFile);
+
+export interface Range { start: number; end: number }
+
+export interface StreamFormat {
+  itag: number;
+  url: string;
+  mime: string; // e.g. video/mp4
+  codecs: string;
+  bitrate: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  qualityLabel?: string;
+  audioSampleRate?: number;
+  audioChannels?: number;
+  audioLang?: string;
+  audioLabel?: string;
+  audioDefault?: boolean;
+  initRange?: Range;
+  indexRange?: Range;
+  hasVideo: boolean;
+  hasAudio: boolean;
+}
+
+export interface ResolvedStreams {
+  source: string;
+  durationS: number;
+  isLive: boolean;
+  /** Adaptive formats with byte ranges (usable for a DASH manifest). */
+  adaptive: StreamFormat[];
+  /** Muxed audio+video formats (simple <video src>). */
+  progressive: StreamFormat[];
+  hlsUrl?: string;
+  expiresAt: number;
+}
+
+export class StreamError extends Error {
+  constructor(message: string, public reasons: string[]) {
+    super(message);
+  }
+}
+
+const cache = new TtlCache<ResolvedStreams>(300);
+
+/** Health stats + circuit breaker so failing clients don't slow down every request. */
+const clientHealth = new Map<string, { lastFail: number; fails: number; ok: number; streak: number }>();
+const BREAKER_MS = 10 * 60_000;
+
+function orderedClients(): string[] {
+  const now = Date.now();
+  const open = (c: string) => {
+    const h = clientHealth.get(c);
+    return !!h && h.streak >= 2 && now - h.lastFail < BREAKER_MS;
+  };
+  const usable = config.ytClients.filter((c) => !open(c));
+  // never skip everything – if all breakers are open, try the configured order again
+  return usable.length ? usable : [...config.ytClients];
+}
+
+function mark(client: string, ok: boolean) {
+  const h = clientHealth.get(client) ?? { lastFail: 0, fails: 0, ok: 0, streak: 0 };
+  if (ok) {
+    h.ok++;
+    h.streak = 0;
+  } else {
+    h.fails++;
+    h.streak++;
+    h.lastFail = Date.now();
+  }
+  clientHealth.set(client, h);
+}
+
+export function streamHealth() {
+  return Object.fromEntries(clientHealth);
+}
+
+function expiryOf(url: string | undefined): number {
+  try {
+    const exp = Number(new URL(url!).searchParams.get('expire'));
+    if (exp) return exp * 1000;
+  } catch {}
+  return Date.now() + 3 * 3600_000;
+}
+
+/**
+ * Probe: does the URL actually deliver bytes – also deep inside the file?
+ * Without a PO token YouTube often serves only the first few MB and then
+ * answers 403, which would break playback after a minute or two.
+ */
+async function probe(url: string, length?: number): Promise<boolean> {
+  const ranges = ['0-1023'];
+  if (length && length > 4_000_000) {
+    const s = Math.floor(length * 0.85);
+    ranges.push(`${s}-${s + 1023}`);
+  }
+  for (const range of ranges) {
+    try {
+      const res = await request(url, {
+        method: 'GET',
+        headers: { range: `bytes=${range}` },
+        dispatcher: ytDispatcher,
+        headersTimeout: 8000,
+        bodyTimeout: 8000,
+      });
+      await res.body.dump();
+      if (res.statusCode !== 200 && res.statusCode !== 206) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Reads init (ftyp+moov) and index (sidx) byte ranges from the head of a fragmented MP4. */
+export function parseMp4Ranges(buf: Uint8Array): { init: Range; index: Range } | null {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let off = 0;
+  let moovEnd = -1;
+  while (off + 8 <= buf.length) {
+    let size = dv.getUint32(off);
+    const type = String.fromCharCode(buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]);
+    let header = 8;
+    if (size === 1) {
+      if (off + 16 > buf.length) return null;
+      size = Number(dv.getBigUint64(off + 8));
+      header = 16;
+    }
+    if (size < header) return null;
+    if (type === 'moov') moovEnd = off + size - 1;
+    if (type === 'sidx') {
+      if (moovEnd < 0) return null;
+      return { init: { start: 0, end: moovEnd }, index: { start: off, end: off + size - 1 } };
+    }
+    if (type === 'moof' || type === 'mdat') return null;
+    off += size;
+  }
+  return null;
+}
+
+async function mp4Ranges(url: string, headers: Record<string, string> = {}): Promise<{ init: Range; index: Range } | null> {
+  try {
+    const res = await request(url, { headers: { ...headers, range: 'bytes=0-65535' }, dispatcher: ytDispatcher, headersTimeout: 8000, bodyTimeout: 8000 });
+    const buf = new Uint8Array(await res.body.arrayBuffer());
+    if (res.statusCode !== 206 && res.statusCode !== 200) return null;
+    return parseMp4Ranges(buf);
+  } catch {
+    return null;
+  }
+}
+
+function parseMime(mimeType: string): { mime: string; codecs: string } {
+  const [mime, rest] = mimeType.split(';');
+  const codecs = rest?.match(/codecs="([^"]+)"/)?.[1] ?? '';
+  return { mime: mime.trim(), codecs };
+}
+
+async function viaInnertube(id: string, client: string): Promise<ResolvedStreams> {
+  const session = await yt();
+  const info: any = await session.getBasicInfo(id, { client: client as any });
+  const ps = info.playability_status;
+  if (ps?.status && ps.status !== 'OK') throw new Error(`${ps.status}: ${ps.reason ?? ''}`.trim());
+  const sd = info.streaming_data;
+  if (!sd) throw new Error('no streaming data');
+  const isLive = !!info.basic_info?.is_live;
+
+  if (isLive) {
+    if (!sd.hls_manifest_url) throw new Error('live without HLS manifest');
+    return {
+      source: client,
+      durationS: 0,
+      isLive,
+      adaptive: [],
+      progressive: [],
+      hlsUrl: sd.hls_manifest_url,
+      expiresAt: Math.min(expiryOf(sd.hls_manifest_url), Date.now() + 3600_000),
+    };
+  }
+
+  const player = session.session.player;
+  const conv = async (f: any): Promise<StreamFormat | null> => {
+    try {
+      const url = f.url && !f.signature_cipher && !f.cipher && !/[?&]n=/.test(f.url) ? f.url : await f.decipher(player);
+      if (!url) return null;
+      const { mime, codecs } = parseMime(f.mime_type);
+      return {
+        itag: f.itag,
+        url,
+        mime,
+        codecs,
+        bitrate: f.bitrate ?? f.average_bitrate ?? 0,
+        width: f.width,
+        height: f.height,
+        fps: f.fps,
+        qualityLabel: f.quality_label,
+        audioSampleRate: f.audio_sample_rate ? Number(f.audio_sample_rate) : undefined,
+        audioChannels: f.audio_channels,
+        audioLang: f.audio_track?.id?.split('.')[0] ?? f.language ?? undefined,
+        audioLabel: f.audio_track?.display_name,
+        audioDefault: f.audio_track?.audio_is_default,
+        initRange: f.init_range ? { start: Number(f.init_range.start), end: Number(f.init_range.end) } : undefined,
+        indexRange: f.index_range ? { start: Number(f.index_range.start), end: Number(f.index_range.end) } : undefined,
+        hasVideo: !!f.has_video,
+        hasAudio: !!f.has_audio,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const adaptiveRaw: any[] = (sd.adaptive_formats ?? []).filter((f: any) => !f.is_drc && !f.xtags?.includes('drc'));
+  const adaptive = (await Promise.all(adaptiveRaw.map(conv))).filter((f): f is StreamFormat => !!f && !!f.indexRange && !!f.initRange);
+  const progressive = (await Promise.all((sd.formats ?? []).map(conv))).filter((f): f is StreamFormat => !!f);
+
+  const testVideo = adaptive.filter((f) => f.hasVideo).sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0] ?? progressive[0];
+  if (!testVideo) throw new Error('no playable formats');
+  const raw = adaptiveRaw.find((f) => f.itag === testVideo.itag) ?? (sd.formats ?? []).find((f: any) => f.itag === testVideo.itag);
+  if (!(await probe(testVideo.url, Number(raw?.content_length) || undefined))) throw new Error('stream URL rejected (403 / PO token required)');
+
+  return {
+    source: client,
+    durationS: info.basic_info?.duration ?? 0,
+    isLive,
+    adaptive,
+    progressive,
+    hlsUrl: sd.hls_manifest_url ?? undefined,
+    expiresAt: expiryOf(testVideo.url),
+  };
+}
+
+async function viaYtdlp(id: string): Promise<ResolvedStreams> {
+  const args = ['-J', '--no-warnings', '--no-playlist', '--skip-download', ...config.ytdlpExtraArgs];
+  if (config.ytProxy) args.push('--proxy', config.ytProxy);
+  args.push('--', `https://www.youtube.com/watch?v=${id}`);
+  const { stdout } = await execFileP(config.ytdlpPath, args, { timeout: 45_000, maxBuffer: 64 * 1024 * 1024 });
+  const d = JSON.parse(stdout);
+  const formats: any[] = d.formats ?? [];
+  const isLive = !!d.is_live;
+  const hls = formats.find((f) => f.protocol?.startsWith('m3u8') && f.manifest_url)?.manifest_url;
+  const progressive: StreamFormat[] = formats
+    .filter((f) => f.protocol === 'https' && f.vcodec && f.vcodec !== 'none' && f.acodec && f.acodec !== 'none' && f.url)
+    .map((f) => ({
+      itag: Number.parseInt(f.format_id, 10) || 0,
+      url: f.url,
+      mime: `video/${f.ext}`,
+      codecs: `${f.vcodec}, ${f.acodec}`,
+      bitrate: Math.round((f.tbr ?? 0) * 1000),
+      width: f.width,
+      height: f.height,
+      fps: f.fps,
+      hasVideo: true,
+      hasAudio: true,
+    }));
+
+  // Adaptive MP4 formats (H.264 / AV1 / AAC) -> DASH. yt-dlp doesn't expose the
+  // byte ranges, so we read them from the container header ourselves.
+  let adaptive: StreamFormat[] = [];
+  if (!isLive) {
+    const cands = formats.filter(
+      (f) =>
+        f.protocol === 'https' &&
+        f.url &&
+        (f.ext === 'mp4' || f.ext === 'm4a') &&
+        /^\d+$/.test(String(f.format_id)) &&
+        ((f.vcodec && f.vcodec !== 'none') !== (f.acodec && f.acodec !== 'none')),
+    );
+    // Fresh yt-dlp URLs occasionally answer 403 for a moment – retry once.
+    let withRanges: (StreamFormat | null)[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 2500));
+      withRanges = await Promise.all(
+        cands.map(async (f) => {
+          const r = await mp4Ranges(f.url, { 'user-agent': f.http_headers?.['User-Agent'] ?? '' });
+          if (!r) return null;
+          const hasVideo = !!f.vcodec && f.vcodec !== 'none';
+          return {
+            itag: Number(f.format_id),
+            url: f.url,
+            mime: hasVideo ? 'video/mp4' : 'audio/mp4',
+            codecs: hasVideo ? f.vcodec : f.acodec,
+            bitrate: Math.round((f.tbr ?? f.vbr ?? f.abr ?? 0) * 1000),
+            width: f.width ?? undefined,
+            height: f.height ?? undefined,
+            fps: f.fps ?? undefined,
+            audioSampleRate: f.asr ?? undefined,
+            audioChannels: f.audio_channels ?? undefined,
+            audioLang: hasVideo ? undefined : f.language ?? undefined,
+            audioDefault: hasVideo ? undefined : (f.language_preference ?? 0) >= 0,
+            initRange: r.init,
+            indexRange: r.index,
+            hasVideo,
+            hasAudio: !hasVideo,
+          } as StreamFormat;
+        }),
+      );
+      if (withRanges.some((f) => f?.hasVideo) && withRanges.some((f) => f?.hasAudio)) break;
+    }
+    adaptive = withRanges.filter((f): f is StreamFormat => !!f);
+    if (!adaptive.some((f) => f.hasVideo) || !adaptive.some((f) => f.hasAudio)) adaptive = [];
+  }
+
+  if (!hls && progressive.length === 0 && adaptive.length === 0) throw new Error('yt-dlp returned no playable formats');
+  const anyUrl = adaptive[0]?.url ?? hls ?? progressive[0]?.url;
+  return {
+    source: adaptive.length ? 'yt-dlp (DASH)' : 'yt-dlp',
+    durationS: d.duration ?? 0,
+    isLive,
+    adaptive,
+    progressive,
+    hlsUrl: hls,
+    expiresAt: Math.min(expiryOf(anyUrl), Date.now() + (isLive ? 3600_000 : 5 * 3600_000)),
+  };
+}
+
+async function resolve(id: string): Promise<ResolvedStreams> {
+  const reasons: string[] = [];
+  for (const client of orderedClients()) {
+    try {
+      const r = await viaInnertube(id, client);
+      mark(client, true);
+      return r;
+    } catch (e: any) {
+      mark(client, false);
+      const msg = String(e?.message ?? e).slice(0, 160);
+      reasons.push(`${client}: ${msg}`);
+      if (/decipher|player/i.test(msg)) resetYt();
+      // Content errors are the same for every client – don't hammer YouTube.
+      if (/private|removed|terminated|does not exist|copyright/i.test(msg)) break;
+    }
+  }
+  if (config.ytdlpEnabled) {
+    try {
+      return await viaYtdlp(id);
+    } catch (e: any) {
+      reasons.push(`yt-dlp: ${String(e?.stderr || e?.message || e).trim().split('\n').pop()?.slice(0, 200)}`);
+    }
+  }
+  throw new StreamError('Video konnte nicht geladen werden', reasons);
+}
+
+/** Keeps yt-dlp up to date – YouTube changes break old versions within weeks. */
+export function startYtdlpUpdater(log: (m: string) => void): void {
+  const cmd = config.ytdlpUpdateCmd;
+  if (!cmd || !config.ytdlpEnabled) return;
+  const run = () =>
+    execFile('/bin/sh', ['-c', cmd], { timeout: 5 * 60_000 }, (err, stdout) => {
+      if (err) log(`yt-dlp update failed: ${err.message.split('\n')[0]}`);
+      else log(`yt-dlp update: ${stdout.trim().split('\n').pop() ?? 'ok'}`);
+    });
+  setTimeout(run, 60_000);
+  setInterval(run, 24 * 3600_000).unref();
+}
+
+export function getStreams(id: string, refresh = false): Promise<ResolvedStreams> {
+  if (refresh) cache.delete(id);
+  return cache.wrap(id, () => resolve(id), (r) => Math.max(60_000, Math.min(r.expiresAt - Date.now() - 30 * 60_000, 5 * 3600_000)));
+}
+
+// ---------- manifest helpers ----------
+
+/** Rewrites googlevideo URLs to our streaming proxy. */
+export function proxVideoUrl(raw: string): string {
+  const u = new URL(raw);
+  return `/vp/${u.hostname}${u.pathname}${u.search}`;
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Builds a static DASH manifest (SegmentBase) from adaptive formats. */
+export function buildDashManifest(r: ResolvedStreams): string {
+  const groups = new Map<string, StreamFormat[]>();
+  for (const f of r.adaptive) {
+    const key = f.hasVideo ? `v|${f.mime}|${f.codecs.split('.')[0]}` : `a|${f.mime}|${f.audioLang ?? ''}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(f);
+  }
+  let setId = 0;
+  const sets: string[] = [];
+  for (const [key, fmts] of groups) {
+    const isVideo = key.startsWith('v');
+    const first = fmts[0];
+    const lang = !isVideo && first.audioLang ? ` lang="${esc(first.audioLang)}"` : '';
+    const label = !isVideo && first.audioLabel ? `<Label>${esc(first.audioLabel)}</Label>` : '';
+    const role = !isVideo && first.audioLang ? `<Role schemeIdUri="urn:mpeg:dash:role:2011" value="${first.audioDefault === false ? 'alternate' : 'main'}"/>` : '';
+    const reps = fmts
+      .map((f) => {
+        const attrs = isVideo
+          ? `width="${f.width ?? 0}" height="${f.height ?? 0}"${f.fps ? ` frameRate="${f.fps}"` : ''}`
+          : `audioSamplingRate="${f.audioSampleRate ?? 48000}"`;
+        const chan = !isVideo
+          ? `<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="${f.audioChannels ?? 2}"/>`
+          : '';
+        return `<Representation id="${f.itag}${f.audioLang ? `-${esc(f.audioLang)}` : ''}" codecs="${esc(f.codecs)}" bandwidth="${f.bitrate}" ${attrs}>${chan}<BaseURL>${esc(proxVideoUrl(f.url))}</BaseURL><SegmentBase indexRange="${f.indexRange!.start}-${f.indexRange!.end}"><Initialization range="${f.initRange!.start}-${f.initRange!.end}"/></SegmentBase></Representation>`;
+      })
+      .join('');
+    sets.push(`<AdaptationSet id="${setId++}" mimeType="${esc(first.mime)}" subsegmentAlignment="true"${lang}>${role}${label}${reps}</AdaptationSet>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" type="static" minBufferTime="PT1.5S" mediaPresentationDuration="PT${r.durationS}S"><Period>${sets.join('')}</Period></MPD>`;
+}
+
+/** Rewrites absolute URLs in an HLS playlist to our proxy. */
+export function rewriteHls(body: string): string {
+  return body
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('https://')) return proxVideoUrlSafe(line.trim());
+      if (line.includes('URI="https://')) return line.replace(/URI="(https:\/\/[^"]+)"/g, (_, u) => `URI="${proxVideoUrlSafe(u)}"`);
+      return line;
+    })
+    .join('\n');
+}
+
+function proxVideoUrlSafe(u: string): string {
+  try {
+    return proxVideoUrl(u);
+  } catch {
+    return u;
+  }
+}

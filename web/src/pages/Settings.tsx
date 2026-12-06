@@ -1,0 +1,556 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { NavLink, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type Settings as S } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { Icon, type IconName } from '../components/Icon';
+import { Switch, useDocumentTitle, useToast } from '../components/ui';
+import { SB_COLORS, SB_LABELS } from '../components/Player';
+
+function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="set-row">
+      <div>
+        <div className="lbl">{label}</div>
+        {hint && <div className="hint">{hint}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function useSet() {
+  const { settings, updateSettings } = useAuth();
+  const toast = useToast();
+  const set = <K extends keyof S>(section: K, patch: Partial<S[K]>) =>
+    updateSettings((s) => ({ ...s, [section]: { ...s[section], ...patch } })).catch((e) => toast(e.message));
+  return { s: settings!, set };
+}
+
+function PlayerSettings() {
+  const { s, set } = useSet();
+  const p = s.player;
+  return (
+    <>
+      <h2>Wiedergabe</h2>
+      <p className="lead">Standardwerte für den Player. Sie gelten auf allen Geräten.</p>
+      <Row label="Autoplay" hint="Videos starten sofort nach dem Öffnen">
+        <Switch on={p.autoplay} onChange={(v) => set('player', { autoplay: v })} />
+      </Row>
+      <Row label="Nächstes Video automatisch abspielen" hint="Am Ende eines Videos startet nach kurzem Countdown das nächste">
+        <Switch on={p.autoplayNext} onChange={(v) => set('player', { autoplayNext: v })} />
+      </Row>
+      <Row label="An letzter Position fortsetzen" hint="Synchronisiert über alle Geräte">
+        <Switch on={p.resume} onChange={(v) => set('player', { resume: v })} />
+      </Row>
+      <Row label="Bevorzugte Qualität">
+        <select className="input" value={p.quality} onChange={(e) => set('player', { quality: e.target.value as any })}>
+          <option value="auto">Automatisch</option>
+          {['2160', '1440', '1080', '720', '480', '360', '240', '144'].map((q) => (
+            <option key={q} value={q}>
+              {q}p
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Bevorzugter Codec" hint="AV1 spart Bandbreite, H.264 schont schwache Geräte">
+        <select className="input" value={p.codec} onChange={(e) => set('player', { codec: e.target.value as any })}>
+          <option value="auto">Automatisch</option>
+          <option value="av1">AV1</option>
+          <option value="vp9">VP9</option>
+          <option value="h264">H.264</option>
+        </select>
+      </Row>
+      <Row label="Standard-Geschwindigkeit">
+        <select className="input" value={p.speed} onChange={(e) => set('player', { speed: Number(e.target.value) })}>
+          {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => (
+            <option key={v} value={v}>
+              {v === 1 ? 'Normal' : `${v}x`}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Untertitel standardmäßig anzeigen">
+        <Switch on={p.captions} onChange={(v) => set('player', { captions: v })} />
+      </Row>
+      <Row label="Untertitelsprache">
+        <select className="input" value={p.captionLang} onChange={(e) => set('player', { captionLang: e.target.value })}>
+          {[
+            ['de', 'Deutsch'],
+            ['en', 'Englisch'],
+            ['fr', 'Französisch'],
+            ['es', 'Spanisch'],
+            ['it', 'Italienisch'],
+          ].map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Audiospur" hint="Bei Videos mit mehreren (synchronisierten) Tonspuren">
+        <select className="input" value={p.audioLang} onChange={(e) => set('player', { audioLang: e.target.value })}>
+          <option value="original">Original</option>
+          <option value="de">Deutsch</option>
+          <option value="en">Englisch</option>
+        </select>
+      </Row>
+      <Row label="Kinomodus">
+        <Switch on={p.theater} onChange={(v) => set('player', { theater: v })} />
+      </Row>
+      <div className="card-box muted" style={{ fontSize: 13, lineHeight: '20px' }}>
+        <b>Tastenkürzel:</b> Leertaste/K Play/Pause · J/L ±10 s · ←/→ ±5 s · ↑/↓ Lautstärke · M stumm · F Vollbild · T Kinomodus · C Untertitel · Umschalt+N
+        nächstes Video · &lt;/&gt; Geschwindigkeit · 0–9 springen · / Suche
+      </div>
+    </>
+  );
+}
+
+function ContentSettings() {
+  const { s, set } = useSet();
+  const c = s.content;
+  return (
+    <>
+      <h2>Inhalte</h2>
+      <p className="lead">Lege fest, welche Formate in Feeds, Suche und Empfehlungen auftauchen.</p>
+      <Row label="Videos anzeigen">
+        <Switch on={c.showVideos} onChange={(v) => set('content', { showVideos: v })} />
+      </Row>
+      <Row label="Shorts anzeigen" hint="Blendet auch den Shorts-Bereich in der Seitenleiste nicht aus, aber leert Feeds">
+        <Switch on={c.showShorts} onChange={(v) => set('content', { showShorts: v })} />
+      </Row>
+      <Row label="Livestreams & Premieren anzeigen">
+        <Switch on={c.showLive} onChange={(v) => set('content', { showLive: v })} />
+      </Row>
+      <Row label="Gesehene Videos im Abo-Feed ausblenden">
+        <Switch on={c.hideWatched} onChange={(v) => set('content', { hideWatched: v })} />
+      </Row>
+      <Row label="Empfehlungen auf der Startseite" hint="Ähnliche Videos zu deinem Verlauf – berechnet auf deinem Server, ohne Google-Konto">
+        <Switch on={c.relatedFromHistory} onChange={(v) => set('content', { relatedFromHistory: v })} />
+      </Row>
+      <h2 style={{ marginTop: 32 }}>Darstellung</h2>
+      <Row label="Design">
+        <select className="input" value={s.ui.theme} onChange={(e) => set('ui', { theme: e.target.value as any })}>
+          <option value="system">Wie Gerät</option>
+          <option value="dark">Dunkel</option>
+          <option value="light">Hell</option>
+        </select>
+      </Row>
+      <Row label="Wiedergabeverlauf speichern">
+        <Switch on={s.ui.history} onChange={(v) => set('ui', { history: v })} />
+      </Row>
+    </>
+  );
+}
+
+function SponsorSettings() {
+  const { s, set } = useSet();
+  const sb = s.sponsorblock;
+  return (
+    <>
+      <h2>SponsorBlock</h2>
+      <p className="lead">
+        Community-Segmente von{' '}
+        <a href="https://sponsor.ajay.app" target="_blank" rel="noreferrer" style={{ color: 'var(--link)' }}>
+          sponsor.ajay.app
+        </a>
+        . Abgefragt wird nur ein Hash-Präfix der Video-ID – der Dienst erfährt nicht, was du schaust.
+      </p>
+      <Row label="SponsorBlock aktivieren">
+        <Switch on={sb.enabled} onChange={(v) => set('sponsorblock', { enabled: v })} />
+      </Row>
+      <Row label="Segmente in der Zeitleiste anzeigen">
+        <Switch on={sb.showInBar} onChange={(v) => set('sponsorblock', { showInBar: v })} />
+      </Row>
+      {Object.keys(SB_LABELS).map((cat) => (
+        <Row
+          key={cat}
+          label={SB_LABELS[cat]}
+          hint={
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: SB_COLORS[cat], display: 'inline-block' }} />
+              {cat}
+            </span>
+          }
+        >
+          <select
+            className="input"
+            value={sb.categories[cat] ?? 'off'}
+            disabled={!sb.enabled}
+            onChange={(e) => set('sponsorblock', { categories: { ...sb.categories, [cat]: e.target.value as any } })}
+          >
+            {cat !== 'poi_highlight' && <option value="auto">Automatisch überspringen</option>}
+            <option value="manual">{cat === 'poi_highlight' ? 'Sprung-Button anzeigen' : 'Überspringen-Button anzeigen'}</option>
+            <option value="show">Nur in Zeitleiste anzeigen</option>
+            <option value="off">Deaktiviert</option>
+          </select>
+        </Row>
+      ))}
+    </>
+  );
+}
+
+function AccountSettings() {
+  const { user, status } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean; channelTitle?: string }>('/api/google/status') });
+  const [pw, setPw] = useState({ current: '', next: '' });
+  useEffect(() => {
+    const g = params.get('google');
+    if (g === 'ok') toast('Google-Konto verknüpft');
+    else if (g) toast(`Verknüpfung fehlgeschlagen (${g})`);
+  }, [params, toast]);
+  return (
+    <>
+      <h2>Konto</h2>
+      <p className="lead">Angemeldet als {user?.username}</p>
+      <div className="card-box">
+        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="google" /> Google-Konto (optional)
+        </h3>
+        <p className="muted">
+          Nur nötig, um auf YouTube zu liken oder zu kommentieren. Schauen, Abos, Suche und Verlauf laufen weiterhin anonym über deinen Server. Mit verknüpftem Konto
+          sieht Google <i>diese</i> Aktionen deinem Konto zugeordnet.
+        </p>
+        {!status?.googleEnabled || !google.data?.enabled ? (
+          <p className="muted">
+            Der Administrator hat die Google-Integration nicht eingerichtet (<code>GOOGLE_CLIENT_ID</code>/<code>GOOGLE_CLIENT_SECRET</code>).
+          </p>
+        ) : google.data.connected ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <span>
+              Verknüpft{google.data.channelTitle ? ` mit „${google.data.channelTitle}“` : ''}
+            </span>
+            <button
+              className="pill danger"
+              onClick={async () => {
+                await api('/api/google', { method: 'DELETE' });
+                qc.invalidateQueries({ queryKey: ['google'] });
+                toast('Verknüpfung entfernt');
+              }}
+            >
+              Trennen
+            </button>
+          </div>
+        ) : (
+          <a className="pill primary" href="/api/google/connect">
+            Mit Google verknüpfen
+          </a>
+        )}
+      </div>
+      <div className="card-box">
+        <h3 style={{ marginTop: 0 }}>Passwort ändern</h3>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api('/api/auth/password', { method: 'POST', body: pw });
+              setPw({ current: '', next: '' });
+              toast('Passwort geändert – andere Geräte wurden abgemeldet');
+            } catch (err: any) {
+              toast(err.message);
+            }
+          }}
+          style={{ maxWidth: 360 }}
+        >
+          <div className="field">
+            <label>Aktuelles Passwort</label>
+            <input className="input" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>Neues Passwort (min. 8 Zeichen)</label>
+            <input className="input" type="password" autoComplete="new-password" minLength={8} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+          </div>
+          <button className="pill primary" disabled={!pw.current || pw.next.length < 8}>
+            Speichern
+          </button>
+        </form>
+      </div>
+    </>
+  );
+}
+
+interface ImportRow { id: number; status: string; summary: { subscriptions?: number; history?: number; playlists?: { name: string; count: number }[]; files?: { name: string; result: string }[] }; error?: string; createdAt: string }
+
+function ImportSettings() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const [uploading, setUploading] = useState<number | null>(null);
+  const imports = useQuery({
+    queryKey: ['imports'],
+    queryFn: () => api<ImportRow[]>('/api/import'),
+    refetchInterval: (q) => (q.state.data?.some((i) => i.status === 'running') ? 1500 : false),
+  });
+  const running = imports.data?.some((i) => i.status === 'running');
+  useEffect(() => {
+    if (!running && imports.data?.[0]?.status === 'done') {
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'imports' && q.queryKey[0] !== 'auth' });
+    }
+  }, [running, imports.data, qc]);
+
+  const upload = (files: FileList | File[]) => {
+    const list = [...files];
+    if (!list.length) return;
+    const fd = new FormData();
+    for (const f of list) fd.append('file', f, f.name);
+    // XHR for upload progress (Takeout archives can be large)
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/import');
+    xhr.setRequestHeader('x-selftube', '1');
+    xhr.upload.onprogress = (e) => e.lengthComputable && setUploading(Math.round((e.loaded / e.total) * 100));
+    xhr.onload = () => {
+      setUploading(null);
+      if (xhr.status >= 400) {
+        try {
+          toast(JSON.parse(xhr.responseText).error);
+        } catch {
+          toast(`Upload fehlgeschlagen (${xhr.status})`);
+        }
+      }
+      void imports.refetch();
+    };
+    xhr.onerror = () => (setUploading(null), toast('Upload fehlgeschlagen'));
+    setUploading(0);
+    xhr.send(fd);
+  };
+
+  return (
+    <>
+      <h2>YouTube-Daten importieren</h2>
+      <p className="lead">Abos, Wiedergabeverlauf und Playlists aus Google Takeout übernehmen. Mehrfaches Importieren ist unproblematisch – Duplikate werden zusammengeführt.</p>
+      <ol className="muted" style={{ lineHeight: '24px', paddingLeft: 20 }}>
+        <li>
+          Öffne{' '}
+          <a href="https://takeout.google.com/" target="_blank" rel="noreferrer" style={{ color: 'var(--link)' }}>
+            takeout.google.com
+          </a>{' '}
+          und wähle nur <b>YouTube und YouTube Music</b> aus.
+        </li>
+        <li>
+          Unter „Mehrere Formate“ für den <b>Verlauf</b> am besten <b>JSON</b> wählen (HTML wird auch unterstützt). Videos musst du nicht mit exportieren.
+        </li>
+        <li>Lade das ZIP-Archiv (oder einzelne CSV/JSON/HTML-Dateien) hier hoch.</li>
+      </ol>
+      <div
+        className={`dropzone ${over ? 'over' : ''}`}
+        onClick={() => input.current?.click()}
+        onDragOver={(e) => (e.preventDefault(), setOver(true))}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          upload(e.dataTransfer.files);
+        }}
+      >
+        <Icon name="upload" size={48} />
+        <p style={{ fontSize: 16 }}>{uploading != null ? `Wird hochgeladen… ${uploading} %` : running ? 'Import läuft…' : 'Takeout-Dateien hierher ziehen oder klicken'}</p>
+        <p className="muted">.zip, .csv, .json, .html</p>
+        <input ref={input} type="file" multiple accept=".zip,.csv,.json,.html" hidden onChange={(e) => e.target.files && upload(e.target.files)} />
+      </div>
+      {imports.data?.map((i) => (
+        <div className="card-box" key={i.id}>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <b>{i.status === 'running' ? '⏳ Läuft' : i.status === 'done' ? '✅ Abgeschlossen' : '❌ Fehlgeschlagen'}</b>
+            <span className="muted">{new Date(i.createdAt).toLocaleString('de-DE')}</span>
+          </div>
+          {i.error && <div className="error">{i.error}</div>}
+          {i.status !== 'running' && (
+            <div style={{ marginTop: 8 }}>
+              {i.summary.subscriptions ? <div>{i.summary.subscriptions} Abos</div> : null}
+              {i.summary.history ? <div>{i.summary.history} Videos im Verlauf</div> : null}
+              {i.summary.playlists?.map((p) => (
+                <div key={p.name}>
+                  Playlist „{p.name}“: {p.count} Videos
+                </div>
+              ))}
+              {i.summary.files && i.summary.files.length > 0 && (
+                <details style={{ marginTop: 8 }}>
+                  <summary className="muted">Dateien ({i.summary.files.length})</summary>
+                  {i.summary.files.map((f) => (
+                    <div key={f.name} className="muted" style={{ fontSize: 12 }}>
+                      {f.name}: {f.result}
+                    </div>
+                  ))}
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function AdminSettings() {
+  const toast = useToast();
+  const users = useQuery({ queryKey: ['admin-users'], queryFn: () => api<{ users: any[]; registration: 'open' | 'closed' }>('/api/admin/users') });
+  const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean }>('/api/health/streams') });
+  const [form, setForm] = useState({ username: '', password: '', isAdmin: false });
+  return (
+    <>
+      <h2>Verwaltung</h2>
+      <p className="lead">Benutzer und Server-Einstellungen</p>
+      <Row label="Öffentliche Registrierung" hint="Wenn aus, können nur Admins neue Benutzer anlegen">
+        <Switch
+          on={users.data?.registration === 'open'}
+          onChange={async (on) => {
+            await api('/api/admin/registration', { method: 'PUT', body: { mode: on ? 'open' : 'closed' } });
+            void users.refetch();
+          }}
+        />
+      </Row>
+      <h3 style={{ marginTop: 32 }}>Benutzer</h3>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Rolle</th>
+            <th>Abos</th>
+            <th>Zuletzt aktiv</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {users.data?.users.map((u) => (
+            <tr key={u.id}>
+              <td>{u.username}</td>
+              <td>{u.is_admin ? 'Admin' : 'Benutzer'}</td>
+              <td>{u.subscriptions}</td>
+              <td className="muted">{u.last_seen ? new Date(u.last_seen).toLocaleString('de-DE') : '–'}</td>
+              <td style={{ textAlign: 'right' }}>
+                <button
+                  className="pill sm"
+                  onClick={async () => {
+                    const pw = prompt(`Neues Passwort für ${u.username} (min. 8 Zeichen):`);
+                    if (!pw) return;
+                    try {
+                      await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { password: pw } });
+                      toast('Passwort gesetzt');
+                    } catch (e: any) {
+                      toast(e.message);
+                    }
+                  }}
+                >
+                  Passwort
+                </button>{' '}
+                <button
+                  className="pill sm"
+                  onClick={async () => {
+                    try {
+                      await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { isAdmin: !u.is_admin } });
+                      void users.refetch();
+                    } catch (e: any) {
+                      toast(e.message);
+                    }
+                  }}
+                >
+                  {u.is_admin ? 'Admin entziehen' : 'Zum Admin'}
+                </button>{' '}
+                <button
+                  className="pill sm danger"
+                  onClick={async () => {
+                    if (!confirm(`${u.username} und alle Daten löschen?`)) return;
+                    try {
+                      await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+                      void users.refetch();
+                    } catch (e: any) {
+                      toast(e.message);
+                    }
+                  }}
+                >
+                  <Icon name="delete" size={18} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <form
+        className="card-box"
+        style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await api('/api/admin/users', { method: 'POST', body: form });
+            setForm({ username: '', password: '', isAdmin: false });
+            void users.refetch();
+            toast('Benutzer angelegt');
+          } catch (err: any) {
+            toast(err.message);
+          }
+        }}
+      >
+        <div className="field" style={{ margin: 0 }}>
+          <label>Benutzername</label>
+          <input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+        </div>
+        <div className="field" style={{ margin: 0 }}>
+          <label>Passwort</label>
+          <input className="input" type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40 }}>
+          <input type="checkbox" checked={form.isAdmin} onChange={(e) => setForm({ ...form, isAdmin: e.target.checked })} /> Admin
+        </label>
+        <button className="pill primary" disabled={form.username.length < 2 || form.password.length < 8}>
+          <Icon name="add" /> Anlegen
+        </button>
+      </form>
+      <h3 style={{ marginTop: 32 }}>Stream-Abruf</h3>
+      <p className="muted">Reihenfolge der YouTube-Clients: {health.data?.clients.join(' → ')} → {health.data?.ytdlp ? 'yt-dlp' : '(yt-dlp deaktiviert)'}</p>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>Client</th>
+            <th>Erfolge</th>
+            <th>Fehler</th>
+            <th>Letzter Fehler</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(health.data?.health ?? {}).map(([k, v]) => (
+            <tr key={k}>
+              <td>{k}</td>
+              <td>{v.ok}</td>
+              <td>{v.fails}</td>
+              <td className="muted">{v.lastFail ? new Date(v.lastFail).toLocaleTimeString('de-DE') : '–'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+const SECTIONS: [string, string, IconName, () => ReactNode][] = [
+  ['player', 'Wiedergabe', 'play', () => <PlayerSettings />],
+  ['content', 'Inhalte & Darstellung', 'eye', () => <ContentSettings />],
+  ['sponsorblock', 'SponsorBlock', 'skip', () => <SponsorSettings />],
+  ['import', 'Import', 'upload', () => <ImportSettings />],
+  ['account', 'Konto', 'person', () => <AccountSettings />],
+];
+
+export function Settings() {
+  const { tab = 'player' } = useParams();
+  const { user } = useAuth();
+  useDocumentTitle('Einstellungen');
+  const sections = user?.isAdmin ? [...SECTIONS, ['admin', 'Verwaltung', 'shield', () => <AdminSettings />] as (typeof SECTIONS)[number]] : SECTIONS;
+  const cur = sections.find((s) => s[0] === tab) ?? sections[0];
+  return (
+    <div className="settings">
+      <nav className="settings-nav">
+        <h1 style={{ fontSize: 24, fontWeight: 400, margin: '0 12px 16px' }}>Einstellungen</h1>
+        {sections.map(([k, label, icon]) => (
+          <NavLink key={k} to={`/settings/${k}`} className={() => `side-item ${cur[0] === k ? 'active' : ''}`}>
+            <Icon name={icon} />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </nav>
+      <div className="settings-body">{cur[3]()}</div>
+    </div>
+  );
+}

@@ -1,0 +1,130 @@
+# Selftube
+
+Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer Oberfläche, die sich wie YouTube anfühlt.
+
+- **Anonym:** Videos, Vorschaubilder, Suche und Feeds laufen über deinen Server. Google sieht nur die IP des Servers, nicht deine.
+- **Mehrere Benutzer:** Login, Admin-Verwaltung, private Abos, eigener Verlauf und eigene Playlists pro Benutzer.
+- **Verlauf mit Fortsetzen:** Die Abspielposition wird alle 10 s, beim Pausieren und beim Schließen gespeichert. Auf jedem Gerät geht es an derselben Stelle weiter.
+- **Voller Takeout-Import:** Abos, Wiedergabeverlauf (JSON oder HTML), Playlists, „Später ansehen“ und „Mag ich“. Funktioniert auch mit deutschen und anderssprachigen Exporten.
+- **SponsorBlock:** Pro Kategorie einstellbar (automatisch überspringen, Button, nur anzeigen, aus). Die Abfrage läuft k-anonym über ein Hash-Präfix.
+- **Alle Formate:** Videos, Shorts (vertikaler Feed) und Livestreams. Jedes Format lässt sich einzeln ausblenden.
+- **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
+- **Optionales Google-Konto pro Benutzer:** nur zum Liken und Kommentieren über die offizielle YouTube Data API.
+- **PWA:** lässt sich auf Handy und Desktop wie eine App installieren.
+
+## Schnellstart (Docker)
+
+```bash
+cp .env.example .env
+# Secrets setzen:
+sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/; s/^APP_SECRET=.*/APP_SECRET=$(openssl rand -hex 32)/" .env
+docker compose up -d --build
+```
+
+Danach `http://localhost:3000` öffnen. **Das erste Konto wird automatisch Administrator.** Weitere Benutzer legst du unter *Einstellungen → Verwaltung* an, oder du schaltest dort die offene Registrierung ein.
+
+Hinter einem Reverse-Proxy (z. B. HAProxy, Caddy) setzt du `PUBLIC_URL=https://tube.example.org`. Session-Cookies werden dann automatisch als `Secure` markiert.
+
+## Architektur
+
+```
+Browser (React + Shaka Player)
+   │  /api  JSON        /vp/*  Video-Proxy (Range)     /img/*  Bild-Proxy
+   ▼
+Fastify (Node 24, TypeScript) ──── PostgreSQL
+   │
+   ├─ Abo-Feeds:   YouTube-RSS pro Typ (UULF=Videos, UUSH=Shorts, UULV=Live), Hintergrundjob
+   ├─ Metadaten:   youtubei.js (InnerTube), Suche, Kanäle, Kommentare, Empfehlungen
+   ├─ Streams:     InnerTube-Clients (VISIONOS → IOS → ANDROID_VR → TV_SIMPLY) → yt-dlp
+   └─ SponsorBlock, Google OAuth (optional)
+```
+
+### Warum das stabil ist
+
+YouTube ändert seine internen Schnittstellen ständig. Selftube fängt das auf mehreren Ebenen ab:
+
+1. **Abo-Feeds über RSS.** Das ist die stabilste öffentliche Schnittstelle von YouTube (seit Jahren unverändert, ohne Token, ohne JavaScript). Der Feed wird aus der Datenbank ausgeliefert, deine Abos funktionieren also auch, wenn YouTube gerade Probleme macht.
+2. **Fallback-Kette für Streams.** Jeder Client wird geprüft, auch *tief* in der Datei (bei 85 %). So fallen URLs auf, die YouTube ohne PO-Token nach ein paar MB abschneidet. Clients, die zweimal in Folge scheitern, werden 10 Minuten übersprungen (Circuit-Breaker).
+3. **yt-dlp als letzte Instanz.** yt-dlp ist der am schnellsten gepflegte Extraktor. Selftube baut aus seinen Formaten ein vollwertiges DASH-Manifest (bis 4K/AV1); die Byte-Ranges liest es selbst aus dem MP4-Header. Danach kommen HLS und progressive Formate. Der Container aktualisiert yt-dlp **täglich automatisch**.
+4. **Abgelaufene URLs:** Der Player holt bei HTTP-Fehlern einmal frische URLs und spielt an derselben Stelle weiter.
+5. **Robustes Parsing:** Jedes einzelne Element wird defensiv normalisiert. Ein kaputtes Element bringt nie eine ganze Seite zum Absturz.
+
+Unter *Einstellungen → Verwaltung → Stream-Abruf* siehst du, welche Clients gerade funktionieren.
+
+### Wenn YouTube „Bestätige, dass du kein Bot bist“ meldet
+
+Das betrifft vor allem IPs von Rechenzentren (Hetzner, OVH …). Abhilfe:
+
+- Selftube zu Hause betreiben (private IP), **oder**
+- nur den YouTube-Verkehr über einen HTTP-Proxy mit privater IP schicken: `YT_PROXY=http://user:pass@host:port`. Das gilt für Metadaten, Streams und yt-dlp.
+
+### Performance
+
+- Feeds, Verlauf und Playlists sind reine SQL-Abfragen mit passenden Indizes.
+- YouTube-Antworten werden im Speicher gecacht, gleichzeitige Anfragen dedupliziert.
+- Der Video-Proxy streamt direkt (undici) und unterstützt Range-Requests.
+- Frontend: Code-Splitting pro Seite. Shaka Player wird erst geladen, wenn ein Video startet. Gehashte Assets werden ein Jahr gecacht. Die nächste Video-Seite wird vorab geladen.
+
+## Konfiguration
+
+| Variable | Standard | Beschreibung |
+|---|---|---|
+| `DATABASE_URL` | – | PostgreSQL-Verbindung |
+| `APP_SECRET` | – | Schlüssel für die Verschlüsselung der Google-Tokens (**setzen!**) |
+| `PUBLIC_URL` | `http://localhost:3000` | Öffentliche URL (Cookies, OAuth-Redirect) |
+| `REGISTRATION` | `closed` | `open` = jeder darf sich registrieren |
+| `YT_LANG` / `YT_REGION` | `de` / `DE` | Sprache und Region der YouTube-Metadaten |
+| `YT_CLIENTS` | `VISIONOS,IOS,ANDROID_VR,TV_SIMPLY` | Reihenfolge der InnerTube-Clients |
+| `YT_PROXY` | – | HTTP(S)-Proxy für den gesamten YouTube-Verkehr |
+| `YTDLP_ENABLED` | `true` | yt-dlp als Fallback |
+| `FEED_REFRESH_MINUTES` | `30` | Abfrageintervall der Abo-Feeds |
+| `SPONSORBLOCK_API` | `https://sponsor.ajay.app` | Eigene SponsorBlock-Instanz möglich |
+| `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
+
+### Google-Konto (optional)
+
+1. In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt anlegen und die **YouTube Data API v3** aktivieren.
+2. Einen OAuth-Client vom Typ *Webanwendung* erstellen, Redirect-URI: `${PUBLIC_URL}/api/google/callback`.
+3. `GOOGLE_CLIENT_ID` und `GOOGLE_CLIENT_SECRET` setzen. Solange die App im Testmodus ist, die Google-Konten der Benutzer als Testnutzer eintragen.
+4. Jeder Benutzer verknüpft sein Konto selbst unter *Einstellungen → Konto*.
+
+Likes landen immer in der lokalen Playlist „Mag ich“. Mit verknüpftem Konto werden sie zusätzlich auf YouTube gesetzt. Kontingent: 10.000 Einheiten pro Tag und Projekt (ein Like = 50, ein Kommentar = 50).
+
+## Takeout-Import
+
+1. [takeout.google.com](https://takeout.google.com/) → nur **YouTube und YouTube Music** auswählen.
+2. Unter „Mehrere Formate“ für den Verlauf **JSON** wählen (HTML geht auch). Die hochgeladenen Videos selbst brauchst du nicht.
+3. Das ZIP unter *Einstellungen → Import* hochladen. Mehrteilige Exporte kannst du zusammen hochladen.
+
+Dateien werden am Inhalt erkannt, nicht am (übersetzten) Namen. Mehrfaches Importieren erzeugt keine Duplikate. Takeout enthält keine Abspielpositionen; importierte Videos tauchen deshalb im Verlauf ohne Fortschrittsbalken auf. Titel von Playlist-Videos werden im Hintergrund nachgeladen.
+
+## Entwicklung
+
+```bash
+npm install
+docker run -d --name selftube-db -e POSTGRES_USER=selftube -e POSTGRES_PASSWORD=selftube -e POSTGRES_DB=selftube -p 5432:5432 postgres:18-alpine
+npm run dev:server   # API auf :3000 (PORT=3300 für den Vite-Proxy-Standard)
+npm run dev:web      # Vite auf :5173, leitet /api, /vp, /img an API_URL weiter
+npm test             # Parser- und Manifest-Tests
+```
+
+Projektstruktur:
+
+```
+server/src
+  index.ts            Fastify-Setup, Static-Hosting, Migrationen, Scheduler
+  auth.ts             Login, Sessions (argon2, httpOnly-Cookie), Admin-API
+  settings.ts         Benutzer-Einstellungen (zod-Schema mit Standardwerten)
+  library.ts          gemeinsame DB-Helfer (Videos merken, Fortschritt anhängen)
+  routes/             media (Streams, Proxy, Kommentare, SponsorBlock), browse, library, imports, google
+  yt/                 client (InnerTube), streams (Fallback-Kette, DASH/HLS), feeds (RSS + Jobs), info, normalize
+  import/             Takeout-Parser (mit Tests) und Import-Job
+  migrations/         SQL-Migrationen
+web/src
+  components/         Layout, Player (Shaka + eigene Controls), VideoCard, Dialoge
+  pages/              Startseite, Watch, Shorts, Suche, Kanal, Verlauf, Playlists, Einstellungen
+```
+
+## Lizenz
+
+AGPL-3.0

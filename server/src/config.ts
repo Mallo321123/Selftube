@@ -1,0 +1,54 @@
+import { randomBytes } from 'node:crypto';
+
+const env = process.env;
+
+function int(v: string | undefined, d: number): number {
+  const n = Number.parseInt(v ?? '', 10);
+  return Number.isFinite(n) ? n : d;
+}
+
+const publicUrl = (env.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, '');
+
+if (!env.APP_SECRET && env.NODE_ENV === 'production') {
+  console.warn('[config] APP_SECRET is not set – sessions and Google tokens will not survive restarts.');
+}
+
+export const config = {
+  port: int(env.PORT, 3000),
+  host: env.HOST ?? '0.0.0.0',
+  databaseUrl: env.DATABASE_URL ?? 'postgres://selftube:selftube@localhost:5432/selftube',
+  appSecret: env.APP_SECRET ?? randomBytes(32).toString('hex'),
+  publicUrl,
+  cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : publicUrl.startsWith('https://'),
+  /** 'open' = anyone can register, 'closed' = only admins create users. First user may always register. */
+  registration: (env.REGISTRATION ?? 'closed') as 'open' | 'closed',
+  sessionDays: int(env.SESSION_DAYS, 90),
+
+  feedRefreshMinutes: int(env.FEED_REFRESH_MINUTES, 30),
+  feedConcurrency: int(env.FEED_CONCURRENCY, 4),
+
+  /** InnerTube clients tried (in order) to resolve stream URLs. */
+  ytClients: (env.YT_CLIENTS ?? 'VISIONOS,IOS,ANDROID_VR,TV_SIMPLY').split(',').map((s) => s.trim()).filter(Boolean),
+  ytLang: env.YT_LANG ?? 'de',
+  ytRegion: env.YT_REGION ?? 'DE',
+  /** Optional HTTP(S) proxy for all requests to YouTube (incl. video streams). */
+  ytProxy: env.YT_PROXY || undefined,
+  ytdlpPath: env.YTDLP_PATH ?? 'yt-dlp',
+  ytdlpEnabled: env.YTDLP_ENABLED !== 'false',
+  /** Extra yt-dlp arguments, e.g. "--js-runtimes node". */
+  ytdlpExtraArgs: (env.YTDLP_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean),
+  /** Command run daily to keep yt-dlp current (set in the Docker image). */
+  ytdlpUpdateCmd: env.YTDLP_UPDATE_CMD || undefined,
+
+  sponsorblockApi: (env.SPONSORBLOCK_API ?? 'https://sponsor.ajay.app').replace(/\/$/, ''),
+
+  google: {
+    clientId: env.GOOGLE_CLIENT_ID || undefined,
+    clientSecret: env.GOOGLE_CLIENT_SECRET || undefined,
+  },
+
+  staticDir: env.STATIC_DIR,
+  logLevel: env.LOG_LEVEL ?? 'info',
+};
+
+export type Config = typeof config;

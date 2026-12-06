@@ -1,0 +1,39 @@
+services:
+  selftube:
+    build: .
+    image: selftube:latest
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgres://selftube:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/selftube
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      REGISTRATION: ${REGISTRATION:-closed}
+      YT_LANG: ${YT_LANG:-de}
+      YT_REGION: ${YT_REGION:-DE}
+      YT_PROXY: ${YT_PROXY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      FEED_REFRESH_MINUTES: ${FEED_REFRESH_MINUTES:-30}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: selftube
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: selftube
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U selftube"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db:

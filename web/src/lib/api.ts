@@ -1,0 +1,150 @@
+export type VideoKind = 'video' | 'short' | 'live' | 'upcoming';
+
+export interface VideoItem {
+  type: 'video';
+  id: string;
+  title: string;
+  channelId?: string;
+  channelName?: string;
+  channelAvatar?: string;
+  durationS?: number;
+  viewsText?: string;
+  views?: number;
+  publishedText?: string;
+  publishedAt?: string;
+  kind: VideoKind;
+  thumbnail?: string;
+  progress?: { pos: number; dur: number | null };
+  watchedAt?: string;
+}
+export interface ChannelItem { type: 'channel'; id: string; name: string; avatar?: string; handle?: string; subscriberText?: string }
+export interface PlaylistItem { type: 'playlist'; id: string; title: string; thumbnail?: string; videoCountText?: string; channelName?: string }
+export type FeedItem = VideoItem | ChannelItem | PlaylistItem;
+
+export interface Paged<T> { items: T[]; continuation?: string }
+
+export type SbAction = 'auto' | 'manual' | 'show' | 'off';
+export interface Settings {
+  player: {
+    autoplay: boolean;
+    autoplayNext: boolean;
+    quality: 'auto' | '2160' | '1440' | '1080' | '720' | '480' | '360' | '240' | '144';
+    codec: 'auto' | 'av1' | 'vp9' | 'h264';
+    speed: number;
+    volume: number;
+    muted: boolean;
+    resume: boolean;
+    captions: boolean;
+    captionLang: string;
+    theater: boolean;
+    audioLang: string;
+  };
+  content: { showVideos: boolean; showShorts: boolean; showLive: boolean; hideWatched: boolean; relatedFromHistory: boolean };
+  sponsorblock: { enabled: boolean; showInBar: boolean; categories: Record<string, SbAction> };
+  ui: { theme: 'system' | 'dark' | 'light'; history: boolean };
+}
+
+export interface User { id: number; username: string; isAdmin: boolean; settings: Settings }
+export interface AuthStatus { user: User | null; setupRequired: boolean; registration: 'open' | 'closed'; googleEnabled: boolean }
+
+export interface VideoDetails {
+  id: string;
+  title: string;
+  description: string;
+  channelId?: string;
+  channelName?: string;
+  channelAvatar?: string;
+  subscriberText?: string;
+  viewsText?: string;
+  views?: number;
+  likes?: number;
+  publishedText?: string;
+  relativeDate?: string;
+  durationS: number;
+  isLive: boolean;
+  isUpcoming: boolean;
+  keywords: string[];
+  chapters: { title: string; start: number }[];
+  captions: { lang: string; name: string; url: string; auto: boolean }[];
+  related: FeedItem[];
+  progress: { pos: number; dur: number | null } | null;
+  subscribed: boolean;
+  watchLater: boolean;
+  liked: boolean;
+  inPlaylists: string[];
+}
+
+export interface Streams {
+  source: string;
+  isLive: boolean;
+  durationS: number;
+  dash: string | null;
+  hls: string | null;
+  progressive: { url: string; height?: number; mime: string }[];
+  heights: number[];
+  audioTracks: { lang: string; label?: string; isDefault: boolean }[];
+}
+
+export interface Segment { uuid: string; category: string; action: string; start: number; end: number }
+
+export interface Comment {
+  id: string;
+  author: string;
+  authorId?: string;
+  authorAvatar?: string;
+  isOwner: boolean;
+  text: string;
+  published: string;
+  likes?: string;
+  replyCount?: string;
+  pinned: boolean;
+  hearted: boolean;
+  repliesToken?: string;
+}
+
+export interface ChannelDetails {
+  id: string;
+  name: string;
+  handle?: string;
+  avatar?: string;
+  banner?: string;
+  subscriberText?: string;
+  videoCountText?: string;
+  description?: string;
+  subscribed: boolean;
+}
+
+export interface Subscription { id: string; name: string; avatar?: string; handle?: string; subscriberText?: string; latestAt?: string; lastError?: string }
+export interface Playlist { id: string; title: string; special: 'watch_later' | 'liked' | null; count: number; firstVideoId?: string; updatedAt: string }
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public data?: any) {
+    super(message);
+  }
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
+  const init: RequestInit = { method: opts.method ?? 'GET', signal: opts.signal, keepalive: opts.keepalive, credentials: 'same-origin', headers: {} };
+  if (init.method !== 'GET') (init.headers as Record<string, string>)['x-selftube'] = '1';
+  if (opts.body instanceof FormData) init.body = opts.body;
+  else if (opts.body !== undefined) {
+    (init.headers as Record<string, string>)['content-type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(path, init);
+  const text = await res.text();
+  const data = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : null;
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth')) window.dispatchEvent(new Event('st:unauthorized'));
+    throw new ApiError(res.status, (data && data.error) || res.statusText, data);
+  }
+  return data as T;
+}
+
+export const videoMeta = (v: { id: string; title?: string; channelId?: string; channelName?: string; durationS?: number; kind?: VideoKind }) => ({
+  title: v.title || undefined,
+  channelId: v.channelId,
+  channelName: v.channelName,
+  durationS: v.durationS || undefined,
+  kind: v.kind,
+});
