@@ -353,13 +353,21 @@ async function viaYtdlp(id: string): Promise<ResolvedStreams> {
   };
 }
 
+/** Only one muxed file (e.g. MWEB's 360p): playable, but no quality selection. */
+const isWeak = (r: ResolvedStreams) => !r.isLive && r.adaptive.length === 0 && !r.hlsUrl;
+
 async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; innertubeBot: boolean }> {
   const reasons: string[] = [];
+  // A progressive-only result is kept as a last resort: yt-dlp usually still
+  // finds a DASH/HLS source with every quality.
+  let weak: ResolvedStreams | undefined;
   for (const client of orderedClients()) {
     try {
       const r = await viaInnertube(id, client);
       mark(client, true);
-      return { result: r, innertubeBot: false };
+      if (!isWeak(r)) return { result: r, innertubeBot: false };
+      weak ??= r;
+      reasons.push(`${client}: nur ein Format ohne Qualitätsauswahl`);
     } catch (e: any) {
       mark(client, false);
       const msg = String(e?.message ?? e).slice(0, 160);
@@ -369,14 +377,17 @@ async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; inner
       if (/private|removed|terminated|does not exist|copyright/i.test(msg)) break;
     }
   }
+  // still counts as a bot check: the full-quality clients were blocked
   const innertubeBot = isBotCheck(reasons);
   if (config.ytdlpEnabled) {
     try {
-      return { result: await viaYtdlp(id), innertubeBot };
+      const r = await viaYtdlp(id);
+      if (!isWeak(r) || !weak) return { result: r, innertubeBot };
     } catch (e: any) {
       reasons.push(`yt-dlp: ${String(e?.stderr || e?.message || e).trim().split('\n').pop()?.slice(0, 200)}`);
     }
   }
+  if (weak) return { result: weak, innertubeBot };
   throw new StreamError('Video konnte nicht geladen werden', reasons);
 }
 
@@ -417,7 +428,8 @@ export function startYtdlpUpdater(log: (m: string) => void): void {
 
 export function getStreams(id: string, refresh = false): Promise<ResolvedStreams> {
   if (refresh) cache.delete(id);
-  return cache.wrap(id, () => resolve(id), (r) => Math.max(60_000, Math.min(r.expiresAt - Date.now() - 30 * 60_000, 5 * 3600_000)));
+  // a fallback-quality result is only kept briefly, so the next attempt can find a better source
+  return cache.wrap(id, () => resolve(id), (r) => (isWeak(r) ? 10 * 60_000 : Math.max(60_000, Math.min(r.expiresAt - Date.now() - 30 * 60_000, 5 * 3600_000))));
 }
 
 // ---------- manifest helpers ----------
