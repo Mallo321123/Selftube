@@ -92,6 +92,8 @@ export interface Streams {
   audioTracks: { lang: string; label?: string; isDefault: boolean }[];
   /** played from the server archive */
   archived?: boolean;
+  /** archived audio-only file (audio mode plays it instead of YouTube) */
+  audio?: { url: string; mime: string } | null;
 }
 
 export type ArchiveQuality = '2160' | '1440' | '1080' | '720' | '480' | '360' | '240' | '144' | 'audio';

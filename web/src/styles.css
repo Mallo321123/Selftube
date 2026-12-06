@@ -2150,3 +2150,27 @@ button.link { background: none; border: 0; color: inherit; text-decoration: unde
 @media (max-width: 600px) {
   .archive-item .thumb { flex-basis: 120px; }
 }
+
+/* audio-only mode: cover art instead of the (not loaded) picture */
+.p-audio {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #000;
+  pointer-events: none;
+  color: #fff;
+  font-size: 14px;
+}
+.p-audio img {
+  max-width: min(60%, 480px);
+  max-height: 60%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 12px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+.p-audio div { display: flex; align-items: center; gap: 6px; opacity: 0.85; }

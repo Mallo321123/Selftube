@@ -141,10 +141,14 @@ export async function mediaRoutes(app: FastifyInstance) {
     const id = VIDEO_ID.parse((req.params as any).id);
     const refresh = (req.query as any)?.refresh === '1';
     // Archived on the server: play the local file, YouTube is not contacted at all.
-    const archived = await sql<{ id: number; height: number | null; mime: string; quality: string }[]>`
+    const files = await sql<{ id: number; height: number | null; mime: string; quality: string }[]>`
       SELECT f.id::int, f.height, f.mime, f.quality FROM archive_items i JOIN archive_files f ON f.id = i.file_id
-      WHERE i.user_id = ${user.id} AND f.video_id = ${id} AND f.status = 'done' AND f.quality <> 'audio'
+      WHERE i.user_id = ${user.id} AND f.video_id = ${id} AND f.status = 'done'
       ORDER BY f.height DESC NULLS LAST`;
+    const archived = files.filter((f) => f.quality !== 'audio');
+    // archived audio track: used by the player's audio-only mode
+    const audioFile = files.find((f) => f.quality === 'audio');
+    const audio = audioFile ? { url: `/api/archive/files/${audioFile.id}`, mime: audioFile.mime } : null;
     if (archived.length && (req.query as any)?.live !== '1') {
       const a = archived[0];
       return {
@@ -157,6 +161,7 @@ export async function mediaRoutes(app: FastifyInstance) {
         progressive: archived.map((f) => ({ url: `/api/archive/files/${f.id}`, height: f.height ?? Number(f.quality), mime: f.mime })),
         heights: [],
         audioTracks: [],
+        audio,
       };
     }
     try {
@@ -170,6 +175,7 @@ export async function mediaRoutes(app: FastifyInstance) {
         hls: s.hlsUrl ? `/api/videos/${id}/master.m3u8` : null,
         progressive: best.map((f) => ({ url: `/vp/${new URL(f.url).hostname}${new URL(f.url).pathname}${new URL(f.url).search}`, height: f.height, mime: f.mime })),
         heights: [...new Set(s.adaptive.filter((f) => f.hasVideo).map((f) => f.height ?? 0))].sort((a, b) => b - a),
+        audio,
         audioTracks: [...new Map(s.adaptive.filter((f) => f.hasAudio && f.audioLang).map((f) => [f.audioLang, { lang: f.audioLang, label: f.audioLabel, isDefault: !!f.audioDefault }])).values()],
       };
     } catch (e) {

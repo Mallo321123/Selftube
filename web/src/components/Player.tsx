@@ -151,6 +151,9 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
   const [ended, setEnded] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [source, setSource] = useState<string>('');
+  // audio-only mode: DASH/HLS without video tracks (saves bandwidth, lock-screen playback)
+  const [audioOnly, setAudioOnly] = useState(() => localStorage.getItem('st-audio-only') === '1');
+  const audioOnlyRef = useRef(audioOnly);
   const textTracks = useRef<Map<string, any>>(new Map());
   const skippedOnce = useRef<Set<string>>(new Set());
   const osdTimer = useRef(0);
@@ -206,7 +209,11 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         return;
       }
       streamsRef.current = streams;
-      setSource(streams.source);
+      const audioMode = audioOnlyRef.current;
+      const audioFile = audioMode ? streams.audio : null;
+      // muxed-only sources (archive, fallback 360p) can't drop the video – they still play, just not lighter
+      const canDropVideo = !audioFile && !!(streams.dash || streams.hls);
+      setSource(`${audioFile ? 'Archiv (Ton)' : streams.source}${audioMode ? ' · nur Ton' : ''}`);
       const shaka = await loadShaka();
       shakaRef.current = shaka;
       if (!playerRef.current) {
@@ -239,16 +246,32 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         abr: { enabled: quality === 'auto', defaultBandwidthEstimate: 8_000_000 },
         preferredVideo: CODEC_PREF[settings.player.codec].map((codec) => ({ codec })),
         preferredAudio: settings.player.audioLang !== 'original' ? [{ language: settings.player.audioLang }] : [],
-        manifest: { dash: { ignoreMinBufferTime: true } },
+        manifest: { dash: { ignoreMinBufferTime: true }, disableVideo: audioMode && canDropVideo },
       });
       const start = at ?? (startAt && startAt > 0 ? startAt : undefined);
       try {
-        if (streams.dash) await p.load(streams.dash + (refresh ? '?refresh=1' : ''), start, 'application/dash+xml');
+        if (audioFile) await p.load(audioFile.url, start, audioFile.mime || 'audio/mp4');
+        else if (streams.dash) await p.load(streams.dash + (refresh ? '?refresh=1' : ''), start, 'application/dash+xml');
         else if (streams.hls) await p.load(streams.hls + (refresh ? '?refresh=1' : ''), streams.isLive ? undefined : start, 'application/x-mpegurl');
         else if (streams.progressive[0]) await p.load(streams.progressive[0].url, start, streams.progressive[0].mime || 'video/mp4');
         else throw new Error('Keine abspielbaren Formate');
       } catch (e: any) {
         if (e?.code === 7000) return; // load interrupted (navigated away)
+        // HLS with muxed variants has no separate audio stream: play normally instead
+        if (audioMode && canDropVideo) {
+          p.configure({ manifest: { disableVideo: false } });
+          try {
+            if (streams.dash) await p.load(streams.dash, start, 'application/dash+xml');
+            else await p.load(streams.hls!, streams.isLive ? undefined : start, 'application/x-mpegurl');
+            setSource(`${streams.source} · nur Ton nicht verfügbar`);
+            refreshTracks();
+            setWaiting(false);
+            if (settings.player.autoplay) el.play().catch(() => setPlaying(false));
+            return;
+          } catch {
+            /* fall through to the normal retry */
+          }
+        }
         if (!retried.current && !refresh) {
           retried.current = true;
           return load(true, start);
@@ -406,6 +429,19 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
     if (el.paused || el.ended) void el.play().catch(() => {});
     else el.pause();
   }, []);
+  const toggleAudioOnly = useCallback(() => {
+    const next = !audioOnlyRef.current;
+    audioOnlyRef.current = next;
+    setAudioOnly(next);
+    localStorage.setItem('st-audio-only', next ? '1' : '0');
+    setMenu(null);
+    const el = videoRef.current;
+    const wasPlaying = !!el && !el.paused;
+    void load(false, el?.currentTime || undefined).then(() => {
+      if (wasPlaying) void videoRef.current?.play().catch(() => {});
+    });
+    flash(next ? 'Nur Ton' : 'Video');
+  }, [load]);
   const seekBy = useCallback((d: number) => {
     const el = videoRef.current;
     if (!el) return;
@@ -582,6 +618,15 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         }}
         onDoubleClick={toggleFullscreen}
       />
+
+      {audioOnly && (
+        <div className="p-audio">
+          <img src={thumb(video.id, 'hq')} alt="" />
+          <div>
+            <Icon name="headphones" size={20} /> Nur Ton
+          </div>
+        </div>
+      )}
 
       {(waiting && !error) && (
         <div className="p-center">
@@ -777,6 +822,15 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
                   <span className="muted" style={{ color: '#ccc' }}>
                     {qualityLabel} ›
                   </span>
+                </button>
+              )}
+              {!isLive && (
+                <button onClick={toggleAudioOnly} title="Lädt nur die Tonspur – spart Datenvolumen">
+                  <span>
+                    <Icon name="headphones" size={20} style={{ verticalAlign: 'middle', marginRight: 8 }} />
+                    Nur Ton
+                  </span>
+                  <span style={{ color: '#ccc' }}>{audioOnly ? 'An' : 'Aus'}</span>
                 </button>
               )}
               <button onClick={() => setMenu('speed')}>
