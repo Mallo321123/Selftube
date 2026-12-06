@@ -4,6 +4,7 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 
 - **Anonym:** Videos, Vorschaubilder, Suche und Feeds laufen über deinen Server. Google sieht nur die IP des Servers, nicht deine.
 - **Mehrere Benutzer:** Login, Admin-Verwaltung, private Abos, eigener Verlauf und eigene Playlists pro Benutzer.
+- **Geteilte Playlists:** Eine Playlist lässt sich mit anderen Benutzern der Instanz teilen (*Teilen* auf der Playlist-Seite), wahlweise zum Bearbeiten oder nur zum Ansehen. Wer etwas hinzugefügt hat, steht am Video. Mitglieder finden die Playlist unter *Playlists → Mit mir geteilt* und können sie verlassen. Umbenennen, Teilen und Löschen bleibt dem Besitzer vorbehalten.
 - **Verlauf mit Fortsetzen:** Die Abspielposition wird alle 10 s, beim Pausieren und beim Schließen gespeichert. Auf jedem Gerät geht es an derselben Stelle weiter.
 - **Voller Takeout-Import:** Abos, Wiedergabeverlauf (JSON oder HTML), Playlists, „Später ansehen“ und „Mag ich“. Funktioniert auch mit deutschen und anderssprachigen Exporten.
 - **SponsorBlock:** Pro Kategorie einstellbar (automatisch überspringen, Button, nur anzeigen, aus). Die Abfrage läuft k-anonym über ein Hash-Präfix.

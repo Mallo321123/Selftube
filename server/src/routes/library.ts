@@ -265,14 +265,30 @@ export async function libraryRoutes(app: FastifyInstance) {
       ON CONFLICT (user_id, special) DO NOTHING`;
   }
 
-  async function ownPlaylist(userId: number, idOrSpecial: string): Promise<number> {
+  type Role = 'owner' | 'editor' | 'viewer';
+  const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
+
+  /**
+   * Resolves a playlist the user may access. Own playlists (incl. the special
+   * ones) give "owner"; playlists shared with the user give the member's role.
+   */
+  async function playlistAccess(userId: number, idOrSpecial: string, need: Role): Promise<{ pid: number; role: Role; special: string | null }> {
     await ensureSpecial(userId);
-    const [p] =
-      idOrSpecial === 'watch_later' || idOrSpecial === 'liked'
-        ? await sql<{ id: string }[]>`SELECT id FROM playlists WHERE user_id = ${userId} AND special = ${idOrSpecial}`
-        : await sql<{ id: string }[]>`SELECT id FROM playlists WHERE user_id = ${userId} AND id = ${Number(idOrSpecial) || 0}`;
-    if (!p) throw Object.assign(new Error('Playlist nicht gefunden'), { statusCode: 404 });
-    return Number(p.id);
+    let row: { id: string; role: Role; special: string | null } | undefined;
+    if (idOrSpecial === 'watch_later' || idOrSpecial === 'liked') {
+      [row] = await sql<{ id: string; role: Role; special: string | null }[]>`
+        SELECT id, 'owner' AS role, special FROM playlists WHERE user_id = ${userId} AND special = ${idOrSpecial}`;
+    } else {
+      [row] = await sql<{ id: string; role: Role; special: string | null }[]>`
+        SELECT p.id, CASE WHEN p.user_id = ${userId} THEN 'owner' ELSE m.role END AS role, p.special
+        FROM playlists p LEFT JOIN playlist_members m ON m.playlist_id = p.id AND m.user_id = ${userId}
+        WHERE p.id = ${Number(idOrSpecial) || 0} AND (p.user_id = ${userId} OR m.user_id IS NOT NULL)`;
+    }
+    if (!row) throw Object.assign(new Error('Playlist nicht gefunden'), { statusCode: 404 });
+    if (RANK[row.role] < RANK[need]) {
+      throw Object.assign(new Error(need === 'owner' ? 'Das kann nur der Besitzer der Playlist' : 'Du darfst diese Playlist nur ansehen'), { statusCode: 403 });
+    }
+    return { pid: Number(row.id), role: row.role, special: row.special };
   }
 
   app.get('/api/playlists', async (req) => {
@@ -281,16 +297,24 @@ export async function libraryRoutes(app: FastifyInstance) {
     return sql`
       SELECT p.id::text, p.title, p.special, p.updated_at AS "updatedAt",
              (SELECT count(*)::int FROM playlist_items i WHERE i.playlist_id = p.id) AS count,
-             (SELECT i.video_id FROM playlist_items i WHERE i.playlist_id = p.id ORDER BY i.position LIMIT 1) AS "firstVideoId"
-      FROM playlists p WHERE p.user_id = ${user.id}
-      ORDER BY p.special NULLS LAST, p.updated_at DESC`;
+             (SELECT i.video_id FROM playlist_items i WHERE i.playlist_id = p.id ORDER BY i.position LIMIT 1) AS "firstVideoId",
+             CASE WHEN p.user_id = ${user.id} THEN 'owner' ELSE m.role END AS role,
+             CASE WHEN p.user_id <> ${user.id} THEN o.username END AS "ownerName",
+             (SELECT count(*)::int FROM playlist_members x WHERE x.playlist_id = p.id) AS members
+      FROM playlists p
+      JOIN users o ON o.id = p.user_id
+      LEFT JOIN playlist_members m ON m.playlist_id = p.id AND m.user_id = ${user.id}
+      WHERE p.user_id = ${user.id} OR m.user_id IS NOT NULL
+      ORDER BY p.special NULLS LAST, (p.user_id = ${user.id}) DESC, p.updated_at DESC`;
   });
 
   app.get('/api/playlists/containing/:videoId', async (req) => {
     const user = requireUser(req);
     const videoId = VIDEO_ID.parse((req.params as any).videoId);
     const rows = await sql<{ id: string }[]>`
-      SELECT p.id::text FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id WHERE p.user_id = ${user.id} AND i.video_id = ${videoId}`;
+      SELECT p.id::text FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id
+      WHERE i.video_id = ${videoId} AND (p.user_id = ${user.id}
+        OR EXISTS (SELECT 1 FROM playlist_members m WHERE m.playlist_id = p.id AND m.user_id = ${user.id} AND m.role = 'editor'))`;
     return rows.map((r) => r.id);
   });
 
@@ -300,30 +324,41 @@ export async function libraryRoutes(app: FastifyInstance) {
     const [p] = await sql<{ id: string }[]>`INSERT INTO playlists (user_id, title) VALUES (${user.id}, ${body.title}) RETURNING id::text`;
     if (body.videoId) {
       await rememberVideos([{ id: body.videoId, ...body.video }]);
-      await sql`INSERT INTO playlist_items (playlist_id, video_id, position) VALUES (${p.id}, ${body.videoId}, 1)`;
+      await sql`INSERT INTO playlist_items (playlist_id, video_id, position, added_by) VALUES (${p.id}, ${body.videoId}, 1, ${user.id})`;
     }
     return p;
   });
 
   app.get('/api/playlists/:id', async (req) => {
     const user = requireUser(req);
-    const pid = await ownPlaylist(user.id, String((req.params as any).id));
-    const [p] = await sql`SELECT id::text, title, description, special, created_at AS "createdAt", updated_at AS "updatedAt" FROM playlists WHERE id = ${pid}`;
-    const rows = await sql<VideoRow[]>`
+    const { pid, role } = await playlistAccess(user.id, String((req.params as any).id), 'viewer');
+    const [p] = await sql<{ id: string; title: string; description: string; special: string | null; ownerId: number; ownerName: string }[]>`
+      SELECT p.id::text, p.title, p.description, p.special, p.created_at AS "createdAt", p.updated_at AS "updatedAt",
+             p.user_id::int AS "ownerId", o.username AS "ownerName"
+      FROM playlists p JOIN users o ON o.id = p.user_id WHERE p.id = ${pid}`;
+    const members = await sql<{ userId: number; username: string; role: 'editor' | 'viewer' }[]>`
+      SELECT m.user_id::int AS "userId", u.username, m.role FROM playlist_members m JOIN users u ON u.id = m.user_id
+      WHERE m.playlist_id = ${pid} ORDER BY u.username`;
+    const rows = await sql<(VideoRow & { added_by: string | null })[]>`
       SELECT i.video_id AS id, v.title, v.channel_id, COALESCE(c.name, v.channel_name) AS channel_name, v.published_at, v.duration_s, v.view_count,
-             COALESCE(v.kind, 'video') AS kind, c.avatar_url, h.position_s, h.duration_s AS h_duration_s, v.ai
+             COALESCE(v.kind, 'video') AS kind, c.avatar_url, h.position_s, h.duration_s AS h_duration_s, v.ai, ab.username AS added_by
       FROM playlist_items i
       LEFT JOIN videos v ON v.id = i.video_id
       LEFT JOIN channels c ON c.id = v.channel_id
       LEFT JOIN watch_history h ON h.user_id = ${user.id} AND h.video_id = i.video_id
+      LEFT JOIN users ab ON ab.id = i.added_by
       WHERE i.playlist_id = ${pid}
       ORDER BY i.position`;
-    return { ...p, items: await applyDeArrow(user.settings, rows.map(rowToItem)) };
+    const items = await applyDeArrow(
+      user.settings,
+      rows.map((r) => ({ ...rowToItem(r), ...(members.length && r.added_by ? { addedBy: r.added_by } : {}) })),
+    );
+    return { ...p, role, members, items };
   });
 
   app.patch('/api/playlists/:id', async (req) => {
     const user = requireUser(req);
-    const pid = await ownPlaylist(user.id, String((req.params as any).id));
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), 'owner');
     const body = z.object({ title: z.string().trim().min(1).max(150).optional(), description: z.string().max(5000).optional() }).parse(req.body);
     await sql`UPDATE playlists SET title = COALESCE(${body.title ?? null}, title), description = COALESCE(${body.description ?? null}, description), updated_at = now() WHERE id = ${pid} AND special IS NULL`;
     return { ok: true };
@@ -331,7 +366,7 @@ export async function libraryRoutes(app: FastifyInstance) {
 
   app.delete('/api/playlists/:id', async (req, reply) => {
     const user = requireUser(req);
-    const pid = await ownPlaylist(user.id, String((req.params as any).id));
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), 'owner');
     const r = await sql`DELETE FROM playlists WHERE id = ${pid} AND special IS NULL`;
     if (r.count === 0) return reply.code(400).send({ error: 'System-Playlists können nicht gelöscht werden' });
     return { ok: true };
@@ -339,12 +374,12 @@ export async function libraryRoutes(app: FastifyInstance) {
 
   app.post('/api/playlists/:id/items', async (req) => {
     const user = requireUser(req);
-    const pid = await ownPlaylist(user.id, String((req.params as any).id));
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), 'editor');
     const body = videoMeta.extend({ videoId: VIDEO_ID }).parse(req.body);
     await rememberVideos([{ id: body.videoId, ...body }]);
     await sql`
-      INSERT INTO playlist_items (playlist_id, video_id, position)
-      VALUES (${pid}, ${body.videoId}, (SELECT COALESCE(max(position), 0) + 1 FROM playlist_items WHERE playlist_id = ${pid}))
+      INSERT INTO playlist_items (playlist_id, video_id, position, added_by)
+      VALUES (${pid}, ${body.videoId}, (SELECT COALESCE(max(position), 0) + 1 FROM playlist_items WHERE playlist_id = ${pid}), ${user.id})
       ON CONFLICT DO NOTHING`;
     await sql`UPDATE playlists SET updated_at = now() WHERE id = ${pid}`;
     return { ok: true };
@@ -352,16 +387,17 @@ export async function libraryRoutes(app: FastifyInstance) {
 
   app.delete('/api/playlists/:id/items/:videoId', async (req) => {
     const user = requireUser(req);
-    const pid = await ownPlaylist(user.id, String((req.params as any).id));
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), 'editor');
     const videoId = VIDEO_ID.parse((req.params as any).videoId);
     await sql`DELETE FROM playlist_items WHERE playlist_id = ${pid} AND video_id = ${videoId}`;
+    await sql`UPDATE playlists SET updated_at = now() WHERE id = ${pid}`;
     return { ok: true };
   });
 
   /** Moves an item before another one (or to the end when `before` is omitted). */
   app.post('/api/playlists/:id/move', async (req) => {
     const user = requireUser(req);
-    const pid = await ownPlaylist(user.id, String((req.params as any).id));
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), 'editor');
     const body = z.object({ videoId: VIDEO_ID, before: VIDEO_ID.optional() }).parse(req.body);
     if (!body.before) {
       await sql`UPDATE playlist_items SET position = (SELECT max(position) + 1 FROM playlist_items WHERE playlist_id = ${pid}) WHERE playlist_id = ${pid} AND video_id = ${body.videoId}`;
@@ -374,6 +410,47 @@ export async function libraryRoutes(app: FastifyInstance) {
         await sql`UPDATE playlist_items SET position = ${pos} WHERE playlist_id = ${pid} AND video_id = ${body.videoId}`;
       }
     }
+    return { ok: true };
+  });
+
+  // ---------- sharing ----------
+  /** Other users of the instance (for the share dialog). */
+  app.get('/api/users/names', async (req) => {
+    const user = requireUser(req);
+    return sql`SELECT id::int, username FROM users WHERE id <> ${user.id} ORDER BY lower(username)`;
+  });
+
+  const roleSchema = z.enum(['editor', 'viewer']);
+
+  app.post('/api/playlists/:id/members', async (req, reply) => {
+    const user = requireUser(req);
+    const { pid, special } = await playlistAccess(user.id, String((req.params as any).id), 'owner');
+    if (special) return reply.code(400).send({ error: 'Automatische Playlists lassen sich nicht teilen' });
+    const body = z.object({ username: z.string().trim().min(1).max(40), role: roleSchema.default('editor') }).parse(req.body);
+    const [u] = await sql<{ id: number }[]>`SELECT id::int FROM users WHERE lower(username) = lower(${body.username})`;
+    if (!u) return reply.code(404).send({ error: `Benutzer „${body.username}“ gibt es nicht` });
+    if (u.id === user.id) return reply.code(400).send({ error: 'Die Playlist gehört dir schon' });
+    await sql`
+      INSERT INTO playlist_members (playlist_id, user_id, role) VALUES (${pid}, ${u.id}, ${body.role})
+      ON CONFLICT (playlist_id, user_id) DO UPDATE SET role = EXCLUDED.role`;
+    return { ok: true };
+  });
+
+  app.patch('/api/playlists/:id/members/:userId', async (req) => {
+    const user = requireUser(req);
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), 'owner');
+    const { userId } = z.object({ userId: z.coerce.number().int() }).parse(req.params);
+    const { role } = z.object({ role: roleSchema }).parse(req.body);
+    await sql`UPDATE playlist_members SET role = ${role} WHERE playlist_id = ${pid} AND user_id = ${userId}`;
+    return { ok: true };
+  });
+
+  /** The owner removes a member, or a member leaves the playlist. */
+  app.delete('/api/playlists/:id/members/:userId', async (req) => {
+    const user = requireUser(req);
+    const { userId } = z.object({ userId: z.coerce.number().int() }).parse(req.params);
+    const { pid } = await playlistAccess(user.id, String((req.params as any).id), userId === user.id ? 'viewer' : 'owner');
+    await sql`DELETE FROM playlist_members WHERE playlist_id = ${pid} AND user_id = ${userId}`;
     return { ok: true };
   });
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type Playlist, type VideoItem } from '../lib/api';
+import { api, type Playlist, type PlaylistMember, type PlaylistRole, type VideoItem } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dayLabel, thumb } from '../lib/format';
 import { VideoCard, VideoRow, videoHref } from '../components/VideoCard';
@@ -157,6 +157,13 @@ function SectionHead({ title, to }: { title: string; to: string }) {
   );
 }
 
+function playlistSub(p: Playlist): string {
+  if (p.special) return 'Privat · Automatisch';
+  if (p.ownerName) return `Von ${p.ownerName} · ${p.role === 'editor' ? 'du kannst bearbeiten' : 'nur ansehen'}`;
+  if (p.members > 0) return `Geteilt mit ${p.members} ${p.members === 1 ? 'Person' : 'Personen'}`;
+  return 'Privat · Playlist';
+}
+
 function PlaylistGrid({ playlists }: { playlists: Playlist[] }) {
   return (
     <div className="grid">
@@ -170,7 +177,7 @@ function PlaylistGrid({ playlists }: { playlists: Playlist[] }) {
           </div>
           <div className="card-text">
             <h3 className="card-title">{p.title}</h3>
-            <div className="card-sub">{p.special ? 'Privat · Automatisch' : 'Privat · Playlist'}</div>
+            <div className="card-sub">{playlistSub(p)}</div>
           </div>
         </Link>
       ))}
@@ -193,7 +200,13 @@ export function Playlists() {
         </button>
       </div>
       {pls.isLoading && <Spinner />}
-      <PlaylistGrid playlists={pls.data ?? []} />
+      <PlaylistGrid playlists={(pls.data ?? []).filter((p) => !p.ownerName)} />
+      {(pls.data ?? []).some((p) => p.ownerName) && (
+        <>
+          <h2 style={{ fontSize: 20, margin: '32px 0 12px' }}>Mit mir geteilt</h2>
+          <PlaylistGrid playlists={(pls.data ?? []).filter((p) => p.ownerName)} />
+        </>
+      )}
       {creating && (
         <Dialog onClose={() => setCreating(false)}>
           <h3>Neue Playlist</h3>
@@ -234,18 +247,25 @@ export function PlaylistPage() {
   const p = useQuery({
     queryKey: ['playlist', list],
     queryFn: async () => {
-      if (local) return api<{ id: string; title: string; description: string; special: string | null; items: VideoItem[] }>(`/api/playlists/${list}`);
+      if (local)
+        return api<{ id: string; title: string; description: string; special: string | null; items: (VideoItem & { addedBy?: string })[]; role: PlaylistRole; ownerName: string; members: PlaylistMember[] }>(`/api/playlists/${list}`);
       const y = await api<{ title: string; author?: string; description: string; items: VideoItem[]; totalText?: string }>(`/api/yt-playlists/${list}`);
-      return { id: list, title: y.title, description: y.description, special: null, author: y.author, items: y.items.filter((i) => i.type === 'video') };
+      return { id: list, title: y.title, description: y.description, special: null, author: y.author, items: y.items.filter((i) => i.type === 'video') as (VideoItem & { addedBy?: string })[], role: undefined, ownerName: undefined, members: [] as PlaylistMember[] };
     },
   });
   useDocumentTitle(p.data?.title);
   const [editing, setEditing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [title, setTitle] = useState('');
+  const { user } = useAuth();
   if (p.error) return <ErrorBox error={p.error} retry={() => p.refetch()} />;
   if (!p.data) return <Spinner />;
   const items = p.data.items;
   const first = items[0];
+  const role = p.data.role;
+  const isOwner = local && role === 'owner';
+  const canEdit = local && (role === 'owner' || role === 'editor');
+  const shared = local && p.data.members.length > 0;
   const remove = async (id: string) => {
     await api(`/api/playlists/${list}/items/${id}`, { method: 'DELETE' });
     qc.invalidateQueries({ queryKey: ['playlist', list] });
@@ -278,7 +298,10 @@ export function PlaylistPage() {
         )}
         <div style={{ opacity: 0.8, marginBottom: 16 }}>
           {(p.data as any).author ? `${(p.data as any).author} · ` : ''}
+          {local && role !== 'owner' && `Von ${p.data.ownerName} · `}
           {items.length} Videos
+          {shared && ` · geteilt mit ${p.data.members.length} ${p.data.members.length === 1 ? 'Person' : 'Personen'}`}
+          {local && role === 'viewer' && ' · nur ansehen'}
         </div>
         {p.data.description && <p style={{ opacity: 0.8 }}>{p.data.description}</p>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -299,7 +322,26 @@ export function PlaylistPage() {
               <Icon name="shuffle" /> Zufällig
             </button>
           )}
-          {local && !p.data.special && (
+          {isOwner && !p.data.special && (
+            <button className="pill" style={{ background: 'rgba(255,255,255,.2)', color: '#fff' }} onClick={() => setSharing(true)}>
+              <Icon name="group" /> Teilen
+            </button>
+          )}
+          {local && !isOwner && user && (
+            <button
+              className="pill"
+              style={{ background: 'rgba(255,255,255,.2)', color: '#fff' }}
+              onClick={async () => {
+                if (!confirm(`„${p.data!.title}“ verlassen? Die Playlist bleibt bei ${p.data!.ownerName}.`)) return;
+                await api(`/api/playlists/${list}/members/${user.id}`, { method: 'DELETE' });
+                qc.invalidateQueries({ queryKey: ['playlists'] });
+                nav('/feed/playlists');
+              }}
+            >
+              Verlassen
+            </button>
+          )}
+          {isOwner && !p.data.special && (
             <>
               <button className="pill" style={{ background: 'rgba(255,255,255,.2)', color: '#fff' }} onClick={() => (setTitle(p.data!.title), setEditing(true))}>
                 Umbenennen
@@ -330,7 +372,7 @@ export function PlaylistPage() {
                 v={v}
                 list={list}
                 menuExtra={
-                  local
+                  canEdit
                     ? (close) => (
                         <>
                           {i > 0 && (
@@ -351,10 +393,83 @@ export function PlaylistPage() {
                     : undefined
                 }
               />
+              {shared && v.addedBy && <div className="muted pl-added">hinzugefügt von {v.addedBy}</div>}
             </div>
           </div>
         ))}
       </div>
+      {sharing && <ShareDialog list={list} members={p.data.members} onClose={() => setSharing(false)} onChange={() => qc.invalidateQueries({ queryKey: ['playlist', list] })} />}
     </div>
+  );
+}
+
+/** Owner: share a playlist with other users of this instance. */
+function ShareDialog({ list, members, onClose, onChange }: { list: string; members: PlaylistMember[]; onClose: () => void; onChange: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const users = useQuery({ queryKey: ['user-names'], queryFn: () => api<{ id: number; username: string }[]>('/api/users/names') });
+  const [name, setName] = useState('');
+  const [role, setRole] = useState<'editor' | 'viewer'>('editor');
+  const run = async (fn: () => Promise<unknown>, msg?: string) => {
+    try {
+      await fn();
+      onChange();
+      void qc.invalidateQueries({ queryKey: ['playlists'] });
+      if (msg) toast(msg);
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+  const candidates = (users.data ?? []).filter((u) => !members.some((m) => m.userId === u.id));
+  return (
+    <Dialog onClose={onClose}>
+      <h3>Playlist teilen</h3>
+      <div style={{ padding: '0 24px', minWidth: 380, maxWidth: 480 }}>
+        <p className="muted" style={{ marginTop: 0, fontSize: 14 }}>
+          Mit anderen Benutzern dieser Selftube-Instanz. „Bearbeiten“ heißt: Videos hinzufügen, entfernen und verschieben. Umbenennen, Teilen und Löschen kannst nur du.
+        </p>
+        {members.length === 0 && <p className="muted">Noch mit niemandem geteilt.</p>}
+        {members.map((m) => (
+          <div key={m.userId} className="share-row">
+            <span style={{ flex: 1 }}>{m.username}</span>
+            <select className="input" value={m.role} onChange={(e) => run(() => api(`/api/playlists/${list}/members/${m.userId}`, { method: 'PATCH', body: { role: e.target.value } }))}>
+              <option value="editor">Bearbeiten</option>
+              <option value="viewer">Ansehen</option>
+            </select>
+            <button className="icon-btn" aria-label={`${m.username} entfernen`} onClick={() => run(() => api(`/api/playlists/${list}/members/${m.userId}`, { method: 'DELETE' }), `${m.username} entfernt`)}>
+              <Icon name="close" size={20} />
+            </button>
+          </div>
+        ))}
+        <form
+          className="share-row"
+          style={{ marginTop: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim()) return;
+            void run(() => api(`/api/playlists/${list}/members`, { method: 'POST', body: { username: name.trim(), role } }), `Mit ${name.trim()} geteilt`).then(() => setName(''));
+          }}
+        >
+          <input className="input" style={{ flex: 1 }} list="share-users" placeholder="Benutzername" value={name} onChange={(e) => setName(e.target.value)} />
+          <datalist id="share-users">
+            {candidates.map((u) => (
+              <option key={u.id} value={u.username} />
+            ))}
+          </datalist>
+          <select className="input" value={role} onChange={(e) => setRole(e.target.value as 'editor' | 'viewer')}>
+            <option value="editor">Bearbeiten</option>
+            <option value="viewer">Ansehen</option>
+          </select>
+          <button className="pill primary" disabled={!name.trim()}>
+            Hinzufügen
+          </button>
+        </form>
+      </div>
+      <div className="dialog-actions">
+        <button className="pill" onClick={onClose}>
+          Fertig
+        </button>
+      </div>
+    </Dialog>
   );
 }

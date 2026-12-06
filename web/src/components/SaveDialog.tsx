@@ -41,10 +41,14 @@ export function SaveDialog({ video, onClose }: { video: Pick<VideoItem, 'id' | '
   return (
     <Dialog onClose={onClose}>
       <h3>Speichern unter…</h3>
-      {lists.data?.map((p) => (
+      {lists.data?.filter((p) => p.role !== 'viewer').map((p) => (
         <label className="check-row" key={p.id}>
           <input type="checkbox" checked={member.data?.has(p.id) ?? false} onChange={(e) => toggle(p, e.target.checked)} disabled={!member.data} />
-          <span style={{ flex: 1 }}>{p.title}</span>
+          <span style={{ flex: 1 }}>
+            {p.title}
+            {p.ownerName && <span className="muted"> · von {p.ownerName}</span>}
+            {!p.ownerName && p.members > 0 && <span className="muted"> · geteilt</span>}
+          </span>
         </label>
       ))}
       <div style={{ borderTop: '1px solid var(--divider)', marginTop: 8, padding: '12px 24px 0' }}>

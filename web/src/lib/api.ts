@@ -155,7 +155,21 @@ export interface ChannelDetails {
 }
 
 export interface Subscription { id: string; name: string; avatar?: string; handle?: string; subscriberText?: string; latestAt?: string; lastError?: string }
-export interface Playlist { id: string; title: string; special: 'watch_later' | 'liked' | null; count: number; firstVideoId?: string; updatedAt: string }
+export type PlaylistRole = 'owner' | 'editor' | 'viewer';
+export interface Playlist {
+  id: string;
+  title: string;
+  special: 'watch_later' | 'liked' | null;
+  count: number;
+  firstVideoId?: string;
+  updatedAt: string;
+  role: PlaylistRole;
+  /** set for playlists shared with me */
+  ownerName?: string | null;
+  /** number of users the playlist is shared with */
+  members: number;
+}
+export interface PlaylistMember { userId: number; username: string; role: 'editor' | 'viewer' }
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: any) {
