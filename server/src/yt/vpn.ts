@@ -239,6 +239,15 @@ export function isBotCheck(reasons: string[]): boolean {
 }
 
 /**
+ * Stricter variant for the canary: only the explicit "are you a bot" wall.
+ * A bare LOGIN_REQUIRED also means age-restricted or private videos, which
+ * random history videos can be.
+ */
+export function isBotWall(text: string): boolean {
+  return /not a bot|kein Bot|confirm you.re (not|human)/i.test(text);
+}
+
+/**
  * Records the outcome of a stream resolution. Repeated bot checks – even when
  * the slower yt-dlp fallback still worked – trigger a background rotation.
  */

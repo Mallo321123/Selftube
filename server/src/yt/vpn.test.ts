@@ -138,4 +138,12 @@ describe('vpn rotation', () => {
     expect(vpn.isBotCheck(["yt-dlp: ERROR: [youtube] x: Sign in to confirm you're human."])).toBe(true);
     expect(vpn.isBotCheck(['IOS: stream URL rejected (403 / PO token required)'])).toBe(false);
   });
+
+  it('canary bot wall ignores age-restricted and private videos', () => {
+    expect(vpn.isBotWall("LOGIN_REQUIRED: Sign in to confirm you're not a bot")).toBe(true);
+    expect(vpn.isBotWall('LOGIN_REQUIRED: Melde dich an, damit wir sehen, dass du kein Bot bist')).toBe(true);
+    expect(vpn.isBotWall('LOGIN_REQUIRED: Sign in to confirm your age')).toBe(false);
+    expect(vpn.isBotWall('LOGIN_REQUIRED: This video is private')).toBe(false);
+    expect(vpn.isBotWall('ERROR: Video unavailable')).toBe(false);
+  });
 });

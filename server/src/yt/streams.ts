@@ -3,8 +3,9 @@ import { promisify } from 'node:util';
 import { request } from 'undici';
 import { config } from '../config.js';
 import { TtlCache } from '../util/cache.js';
+import { sql } from '../db.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
-import { isBotCheck, onVpnRotated, reportBotSignal, rotateVpn, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
+import { isBotCheck, isBotWall, onVpnRotated, reportBotSignal, rotateVpn, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
 import { clearPoTokens, getPoToken, potEnabled } from './potoken.js';
 
 const execFileP = promisify(execFile);
@@ -421,18 +422,39 @@ async function resolve(id: string): Promise<ResolvedStreams> {
 
 // Canary for the VPN: is the current exit IP bot-checked? Uses the app clients
 // (the ones that normally deliver full quality) with a tiny player request.
+/**
+ * Random regular videos from any user's watch history, so the test request
+ * looks like normal viewing instead of hitting the same video every time.
+ * Falls back to VPN_CHECK_VIDEO when the history is empty.
+ */
+async function canaryVideos(n: number): Promise<string[]> {
+  const rows = await sql<{ video_id: string }[]>`
+    SELECT h.video_id FROM watch_history h
+    LEFT JOIN videos v ON v.id = h.video_id
+    WHERE v.kind IS NULL OR v.kind IN ('video', 'short')
+    ORDER BY random() LIMIT ${n}`.catch(() => []);
+  const ids = [...new Set(rows.map((r) => r.video_id))];
+  return ids.length ? ids : [config.vpn.canaryVideo];
+}
+
 setCanary(async () => {
   const s = await yt();
   const clients = configuredClients().filter((c) => !NEEDS_POT.has(c)).slice(0, 2);
   let sawBot = false;
-  for (const c of clients) {
-    try {
-      const info: any = await s.getBasicInfo(config.vpn.canaryVideo, { client: c as any });
-      const ps = info.playability_status;
-      if (!ps?.status || ps.status === 'OK') return 'ok';
-      if (isBotCheck([`${ps.status}: ${ps.reason ?? ''}`])) sawBot = true;
-    } catch (err: any) {
-      if (isBotCheck([String(err?.message ?? err)])) sawBot = true;
+  // A random video may since have been deleted, made private or age-restricted:
+  // such answers say nothing about the IP, so the next video is tried.
+  for (const id of await canaryVideos(3)) {
+    for (const c of clients) {
+      try {
+        const info: any = await s.getBasicInfo(id, { client: c as any });
+        const ps = info.playability_status;
+        if (!ps?.status || ps.status === 'OK') return 'ok';
+        if (!isBotWall(`${ps.status}: ${ps.reason ?? ''}`)) break;
+        sawBot = true;
+      } catch (err: any) {
+        if (isBotWall(String(err?.message ?? err))) sawBot = true;
+        else break;
+      }
     }
   }
   return sawBot ? 'blocked' : 'unknown';
