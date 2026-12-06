@@ -85,3 +85,12 @@ export function linkify(text: string): (string | { href: string; text: string; t
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
+
+/** 1536000 → "1,5 MB" */
+export function formatBytes(n: number): string {
+  if (n < 1024 * 1024) return `${Math.max(0, Math.round(n / 1024))} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toLocaleString('de-DE', { maximumFractionDigits: n < 10 * 1024 ** 2 ? 1 : 0 })} MB`;
+  return `${(n / 1024 ** 3).toLocaleString('de-DE', { maximumFractionDigits: 1 })} GB`;
+}
+
+export const qualityLabel = (q: string) => (q === 'audio' ? 'Nur Ton' : `${q}p`);

@@ -80,6 +80,18 @@ export const config = {
     pollMs: int(env.VPN_POLL_MS, 1000),
   },
 
+  /** Server archive / downloads (yt-dlp + ffmpeg). */
+  archive: {
+    dir: env.ARCHIVE_DIR ?? './data/archive',
+    /** parallel yt-dlp downloads – keep low, every download is YouTube traffic */
+    concurrency: Math.max(1, int(env.ARCHIVE_CONCURRENCY, 1)),
+    /** quota for users without an individual one (admin can change it in the UI) */
+    defaultQuotaMb: int(env.ARCHIVE_DEFAULT_QUOTA_GB, 10) * 1024,
+    /** hours a client download stays on the server */
+    downloadKeepHours: int(env.DOWNLOAD_KEEP_HOURS, 6),
+    ffmpegPath: env.FFMPEG_PATH ?? 'ffmpeg',
+  },
+
   google: {
     clientId: env.GOOGLE_CLIENT_ID || undefined,
     clientSecret: env.GOOGLE_CLIENT_SECRET || undefined,

@@ -21,6 +21,8 @@ import { securityEvent } from './security/log.js';
 import { startYtdlpUpdater } from './yt/streams.js';
 import { startVpnMonitor } from './yt/vpn.js';
 import { dataRoutes } from './routes/data.js';
+import { archiveRoutes } from './routes/archive.js';
+import { startArchive, stopArchive } from './archive/store.js';
 
 const app = Fastify({
   logger: { level: config.logLevel },
@@ -95,6 +97,7 @@ await app.register(mediaRoutes);
 await app.register(browseRoutes);
 await app.register(libraryRoutes);
 await app.register(dataRoutes);
+await app.register(archiveRoutes);
 await app.register(importRoutes);
 await app.register(googleRoutes);
 
@@ -129,9 +132,11 @@ const timer = startScheduler((m) => app.log.info(m));
 setInterval(() => void sql`DELETE FROM sessions WHERE expires_at < now()`.catch(() => {}), 3600_000).unref();
 startYtdlpUpdater((m) => app.log.info(m));
 startVpnMonitor((m) => app.log.info(m));
+await startArchive((m) => app.log.info(m));
 
 const shutdown = async () => {
   clearInterval(timer);
+  stopArchive();
   await app.close();
   await sql.end({ timeout: 5 });
   process.exit(0);

@@ -7,6 +7,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { Avatar, Switch, useDocumentTitle, useToast } from '../components/ui';
 import { useChannelBlock, type BlockedChannel } from '../lib/blocked';
 import { SB_COLORS, SB_LABELS } from '../components/Player';
+import { formatBytes } from '../lib/format';
 
 function BlockedChannels() {
   const list = useQuery({ queryKey: ['blocked-channels'], queryFn: () => api<BlockedChannel[]>('/api/blocked-channels') });
@@ -559,6 +560,105 @@ const EXPORTS: [string, string, string][] = [
   ['invidious.json', 'Invidious-Format', 'Abos, Verlauf und Playlists für eine Invidious-Instanz'],
 ];
 
+const gb = (mb: number) => Math.round((mb / 1024) * 10) / 10;
+
+/** Quota input in GB; empty = default (only for per-user quotas). */
+function QuotaInput({ mb, allowDefault, onSave }: { mb: number | null; allowDefault?: boolean; onSave: (mb: number | null) => Promise<void> }) {
+  const [v, setV] = useState(mb == null ? '' : String(gb(mb)));
+  useEffect(() => setV(mb == null ? '' : String(gb(mb))), [mb]);
+  const commit = () => {
+    const t = v.trim().replace(',', '.');
+    if (t === '' && allowDefault) return void (mb != null && onSave(null));
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 0) return setV(mb == null ? '' : String(gb(mb)));
+    const next = Math.round(n * 1024);
+    if (next !== mb) void onSave(next);
+  };
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <input
+        className="input"
+        style={{ width: 90, height: 32 }}
+        inputMode="decimal"
+        placeholder={allowDefault ? 'Standard' : undefined}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      />
+      GB
+    </span>
+  );
+}
+
+function ArchiveAdmin() {
+  const toast = useToast();
+  const q = useQuery({
+    queryKey: ['admin-archive'],
+    queryFn: () =>
+      api<{
+        defaultQuotaMb: number;
+        users: { id: number; username: string; quotaMb: number | null; used: number; items: number }[];
+        disk: { archiveBytes: number; files: number; free: number | null; total: number | null };
+        queue: { queued: number; running: number; failed: number };
+      }>('/api/admin/archive'),
+  });
+  const d = q.data;
+  const save = (fn: () => Promise<unknown>) => async () => {
+    try {
+      await fn();
+      toast('Kontingent gespeichert');
+      void q.refetch();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+  return (
+    <>
+      <h3 style={{ marginTop: 32 }}>Archiv & Downloads</h3>
+      {d && (
+        <>
+          <p className="muted" style={{ marginTop: 0 }}>
+            {d.disk.files} Dateien, {formatBytes(d.disk.archiveBytes)} im Archiv
+            {d.disk.free != null && d.disk.total != null && ` · ${formatBytes(d.disk.free)} von ${formatBytes(d.disk.total)} frei auf dem Datenträger`}
+            {(d.queue.queued > 0 || d.queue.running > 0) && ` · ${d.queue.running} laufen, ${d.queue.queued} warten`}
+            {d.queue.failed > 0 && ` · ${d.queue.failed} fehlgeschlagen`}. Gleiche Videos werden nur einmal gespeichert, zählen aber bei jedem Benutzer.
+          </p>
+          <Row label="Standard-Kontingent" hint="Für Benutzer ohne eigenes Kontingent. 0 = Archiv aus. Downloads auf das eigene Gerät zählen nicht.">
+            <QuotaInput mb={d.defaultQuotaMb} onSave={(mb) => save(() => api('/api/admin/archive/default-quota', { method: 'PUT', body: { quotaMb: mb ?? 0 } }))()} />
+          </Row>
+          <table className="tbl" style={{ marginTop: 8 }}>
+            <thead>
+              <tr>
+                <th>Benutzer</th>
+                <th>Belegt</th>
+                <th>Kontingent (leer = Standard)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.users.map((u) => {
+                const quota = (u.quotaMb ?? d.defaultQuotaMb) * 1024 * 1024;
+                return (
+                  <tr key={u.id}>
+                    <td>{u.username}</td>
+                    <td className="muted">
+                      {formatBytes(u.used)} · {u.items} {u.items === 1 ? 'Video' : 'Videos'}
+                      {quota > 0 && ` · ${Math.round((u.used / quota) * 100)} %`}
+                    </td>
+                    <td>
+                      <QuotaInput mb={u.quotaMb} allowDefault onSave={(mb) => save(() => api(`/api/admin/users/${u.id}/archive-quota`, { method: 'PUT', body: { quotaMb: mb } }))()} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      )}
+    </>
+  );
+}
+
 function AdminSettings() {
   const toast = useToast();
   const users = useQuery({ queryKey: ['admin-users'], queryFn: () => api<{ users: any[]; registration: 'open' | 'closed' }>('/api/admin/users') });
@@ -693,6 +793,7 @@ function AdminSettings() {
           <Icon name="add" /> Anlegen
         </button>
       </form>
+      <ArchiveAdmin />
       <h3 style={{ marginTop: 32 }}>VPN</h3>
       {!vpn.data?.enabled ? (
         <p className="muted">

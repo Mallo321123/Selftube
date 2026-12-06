@@ -137,9 +137,28 @@ export async function mediaRoutes(app: FastifyInstance) {
 
   // ---------- streams ----------
   app.get('/api/videos/:id/streams', async (req, reply) => {
-    requireUser(req);
+    const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
     const refresh = (req.query as any)?.refresh === '1';
+    // Archived on the server: play the local file, YouTube is not contacted at all.
+    const archived = await sql<{ id: number; height: number | null; mime: string; quality: string }[]>`
+      SELECT f.id::int, f.height, f.mime, f.quality FROM archive_items i JOIN archive_files f ON f.id = i.file_id
+      WHERE i.user_id = ${user.id} AND f.video_id = ${id} AND f.status = 'done' AND f.quality <> 'audio'
+      ORDER BY f.height DESC NULLS LAST`;
+    if (archived.length && (req.query as any)?.live !== '1') {
+      const a = archived[0];
+      return {
+        source: `Archiv (${a.height ?? a.quality}p)`,
+        archived: true,
+        isLive: false,
+        durationS: 0,
+        dash: null,
+        hls: null,
+        progressive: archived.map((f) => ({ url: `/api/archive/files/${f.id}`, height: f.height ?? Number(f.quality), mime: f.mime })),
+        heights: [],
+        audioTracks: [],
+      };
+    }
     try {
       const s = await getStreams(id, refresh);
       const best = s.progressive.sort((a, b) => (b.height ?? 0) - (a.height ?? 0));

@@ -32,6 +32,13 @@ services:
       VPN_CHECK_MINUTES: ${VPN_CHECK_MINUTES:-15}
       # PO tokens (optional, see the "pot" profile below), e.g. http://pot-provider:4416
       POT_PROVIDER_URL: ${POT_PROVIDER_URL:-}
+      # Archive / downloads
+      ARCHIVE_DEFAULT_QUOTA_GB: ${ARCHIVE_DEFAULT_QUOTA_GB:-10}
+      ARCHIVE_CONCURRENCY: ${ARCHIVE_CONCURRENCY:-1}
+      DOWNLOAD_KEEP_HOURS: ${DOWNLOAD_KEEP_HOURS:-6}
+    volumes:
+      # archived videos – put this on a big disk, e.g. ./archive:/data/archive
+      - archive:/data/archive
     networks: [default, pot]
     depends_on:
       db:
@@ -108,3 +115,4 @@ networks:
 
 volumes:
   db:
+  archive:

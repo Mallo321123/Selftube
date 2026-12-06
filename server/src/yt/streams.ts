@@ -263,8 +263,9 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
   };
 }
 
-async function viaYtdlp(id: string): Promise<ResolvedStreams> {
-  const args = ['-J', '--no-warnings', '--no-playlist', '--skip-download', ...config.ytdlpExtraArgs];
+/** yt-dlp arguments shared by stream resolution and downloads (proxy/VPN, PO tokens). */
+export function ytdlpBaseArgs(): string[] {
+  const args = ['--no-warnings', '--no-playlist', ...config.ytdlpExtraArgs];
   if (config.ytProxy) args.push('--proxy', config.ytProxy);
   if (potEnabled()) {
     // bgutil plugin: tokens for every client that needs one; mweb as an extra fallback
@@ -273,7 +274,11 @@ async function viaYtdlp(id: string): Promise<ResolvedStreams> {
       args.push('--extractor-args', 'youtube:player_client=default,mweb');
     }
   }
-  args.push('--', `https://www.youtube.com/watch?v=${id}`);
+  return args;
+}
+
+async function viaYtdlp(id: string): Promise<ResolvedStreams> {
+  const args = ['-J', '--skip-download', ...ytdlpBaseArgs(), '--', `https://www.youtube.com/watch?v=${id}`];
   const { stdout } = await execFileP(config.ytdlpPath, args, { timeout: 45_000, maxBuffer: 64 * 1024 * 1024 });
   const d = JSON.parse(stdout);
   const formats: any[] = d.formats ?? [];

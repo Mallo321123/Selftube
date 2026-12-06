@@ -7,6 +7,7 @@ import { compactNumber, formatDuration, linkify, thumb } from '../lib/format';
 import { Player } from '../components/Player';
 import { CompactVideo, videoHref } from '../components/VideoCard';
 import { SaveDialog } from '../components/SaveDialog';
+import { ArchiveActions } from '../components/ArchiveActions';
 import { Icon } from '../components/Icon';
 import { Avatar, ErrorBox, Menu, Sentinel, Spinner, useDocumentTitle, useToast } from '../components/ui';
 
@@ -453,6 +454,7 @@ export function Watch() {
           <button className="pill" onClick={() => setSaveOpen(true)}>
             <Icon name="save" /> Speichern
           </button>
+          <ArchiveActions video={{ id: d.id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, isLive: d.isLive }} />
           {shareAnchor && (
             <Menu anchor={shareAnchor} onClose={() => setShareAnchor(null)}>
               {[

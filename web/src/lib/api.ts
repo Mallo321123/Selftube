@@ -90,6 +90,34 @@ export interface Streams {
   progressive: { url: string; height?: number; mime: string }[];
   heights: number[];
   audioTracks: { lang: string; label?: string; isDefault: boolean }[];
+  /** played from the server archive */
+  archived?: boolean;
+}
+
+export type ArchiveQuality = '2160' | '1440' | '1080' | '720' | '480' | '360' | '240' | '144' | 'audio';
+
+export interface ArchiveFile {
+  id: number;
+  videoId: string;
+  quality: ArchiveQuality;
+  status: 'queued' | 'downloading' | 'done' | 'error';
+  progress: number;
+  sizeBytes: number;
+  height: number | null;
+  mime: string | null;
+  error: string | null;
+  title: string | null;
+  channelId: string | null;
+  channelName: string | null;
+  durationS: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface ArchiveUsage {
+  used: number;
+  quota: number;
+  custom: boolean;
 }
 
 export interface Segment { uuid: string; category: string; action: string; start: number; end: number }

@@ -42,6 +42,7 @@ const Playlists = page(() => import('./pages/Library'), (m) => m.Playlists);
 const PlaylistPage = page(() => import('./pages/Library'), (m) => m.PlaylistPage);
 const Settings = page(() => import('./pages/Settings'), (m) => m.Settings);
 const Stats = page(() => import('./pages/Stats'), (m) => m.Stats);
+const Archive = page(() => import('./pages/Archive'), (m) => m.Archive);
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -82,6 +83,7 @@ function App() {
           <Route path="feed/playlists" element={<Playlists />} />
           <Route path="feed/you" element={<You />} />
           <Route path="feed/stats" element={<Stats />} />
+          <Route path="feed/archive" element={<Archive />} />
           <Route path="playlist" element={<PlaylistPage />} />
           <Route path="settings" element={<Settings />} />
           <Route path="settings/:tab" element={<Settings />} />

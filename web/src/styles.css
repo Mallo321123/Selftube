@@ -2100,3 +2100,53 @@ table.tbl th {
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: 32px;
 }
+
+/* ---------- archive & downloads ---------- */
+.meter { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.meter > div { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.4s; }
+.menu-note {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--text-2);
+  max-width: 300px;
+  line-height: 1.4;
+}
+.menu .menu-link { font-size: 14px; color: var(--text-2); }
+.menu button:disabled { opacity: 0.5; cursor: default; }
+button.link { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; padding: 0 0 0 6px; font-size: inherit; }
+.pill.on { background: var(--text); color: var(--bg); }
+.dl-tray {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+}
+.dl-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-menu);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.dl-item .t { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-item .s { font-size: 12px; color: var(--text-2); margin: 2px 0 6px; }
+.archive-usage { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.archive-list { display: flex; flex-direction: column; gap: 12px; margin-top: 24px; }
+.archive-item { display: flex; gap: 14px; align-items: flex-start; }
+.archive-item .thumb { position: relative; flex: 0 0 168px; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--hover); }
+.archive-item .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.archive-item .duration { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, 0.8); color: #fff; font-size: 12px; padding: 1px 4px; border-radius: 4px; }
+.archive-item .title { display: block; font-weight: 500; color: inherit; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.archive-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.status-error { color: #e5333f; }
+.status-done { color: #2ba640; }
+@media (max-width: 600px) {
+  .archive-item .thumb { flex-basis: 120px; }
+}

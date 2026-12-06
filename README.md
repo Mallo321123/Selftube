@@ -9,6 +9,7 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 - **SponsorBlock:** Pro Kategorie einstellbar (automatisch überspringen, Button, nur anzeigen, aus). Die Abfrage läuft k-anonym über ein Hash-Präfix.
 - **Alle Formate:** Videos, Shorts (vertikaler Feed) und Livestreams. Jedes Format lässt sich einzeln ausblenden.
 - **DeArrow & Return YouTube Dislike (optional):** Unter *Einstellungen → Erweiterungen* einschaltbar: Community-Titel und -Thumbnails statt Clickbait, und geschätzte Dislike-Zahlen. Die Abfragen stellt der Server, DeArrow k-anonym über ein Hash-Präfix. Ist der DeArrow-Thumbnail-Server ausgelastet, zeigt Selftube YouTubes automatisches Standbild nahe am gewählten Zeitpunkt.
+- **Archiv & Downloads:** Videos auf dem eigenen Server archivieren (wählbare Auflösung oder nur Tonspur). Archivierte Videos werden direkt vom Server abgespielt, ohne Anfrage an YouTube, und bleiben auch, wenn das Original verschwindet. Jeder Benutzer hat ein Kontingent, das der Admin einstellt. Außerdem lässt sich jedes Video in einer wählbaren Auflösung oder als M4A-Tonspur auf das eigene Gerät herunterladen.
 - **Statistiken:** Schauzeit pro Tag und Wochentag, meistgeschaute Kanäle, Formate, von SponsorBlock gesparte Zeit und Verlauf pro Monat – alles auf dem eigenen Server berechnet.
 - **Import & Export:** Import aus Google Takeout, NewPipe (Datenbank-Backup oder Abo-JSON), FreeTube, Invidious (JSON oder OPML) und aus einer anderen Selftube-Instanz. Export als Komplett-JSON (wieder importierbar), OPML, NewPipe- und Invidious-Format.
 - **Kanäle blockieren:** Über das ⋮-Menü eines Videos oder auf der Kanalseite („Kanal nicht empfehlen“). Videos blockierter Kanäle tauchen nicht mehr auf Startseite, Abo-Feed, Shorts, Suche und ähnlichen Videos auf. Die Kanalseite selbst bleibt erreichbar, die Liste steht unter *Einstellungen → Inhalte*.
@@ -118,6 +119,18 @@ Die Sperrzähler liegen im Speicher. Nach einem Neustart beginnen sie von vorn. 
 - Frontend: Code-Splitting pro Seite. Shaka Player wird erst geladen, wenn ein Video startet. Gehashte Assets werden ein Jahr gecacht. Die nächste Video-Seite wird vorab geladen.
 
 
+## Archiv & Downloads
+
+Beides läuft über yt-dlp und ffmpeg im Container. Es gibt pro Video und Qualität nur eine Datei, auch wenn mehrere Benutzer dasselbe Video archivieren. Für das Kontingent zählt sie trotzdem bei jedem von ihnen.
+
+- **Archivieren** (Videoseite → *Archivieren*): Die Datei bleibt, bis sie niemand mehr im Archiv hat. Vor dem Download schätzt Selftube die Größe anhand der Bitraten und prüft das Kontingent. Archivierte Videos spielt der Player direkt vom Server ab, ohne Anfrage an YouTube. Die Übersicht steht unter *Du → Archiv*.
+- **Herunterladen** (Videoseite → *Herunterladen*): Der Server lädt die Datei, der Browser speichert sie danach automatisch. Die Datei bleibt `DOWNLOAD_KEEP_HOURS` auf dem Server und zählt nicht zum Kontingent. Pro Benutzer laufen höchstens drei Downloads gleichzeitig.
+- **Formate:** Bis 1080p wird H.264/AAC in MP4 bevorzugt, das läuft überall. 1440p und 4K gibt es bei YouTube nur als VP9/AV1, die landen ebenfalls in MP4. Die Tonspur ist M4A (AAC).
+- **Kontingent:** Unter *Einstellungen → Verwaltung → Archiv & Downloads* gibt es ein Standard-Kontingent und pro Benutzer ein eigenes. `0` schaltet das Archiv für diesen Benutzer ab.
+- **Speicherort:** Das Volume `archive` (`/data/archive`). Für große Archive in der `docker-compose.yml` auf eine große Platte legen, z. B. `- /mnt/hdd/selftube:/data/archive`. Das Verzeichnis muss dem Benutzer `node` (UID 1000) gehören.
+
+Jeder Download ist YouTube-Verkehr über die Server-IP bzw. das VPN. Deshalb lädt Selftube standardmäßig nur eine Datei gleichzeitig (`ARCHIVE_CONCURRENCY`).
+
 ## PO-Token-Provider (optional)
 
 YouTube verlangt von Web-Clients einen „Proof of Origin“-Token, den das verschleierte BotGuard-Skript im Browser erzeugt. Selftube kommt meist ohne aus (App-Clients wie Vision Pro/iOS/TV), aber wenn YouTube diese Zugänge sperrt, hilft ein selbst gehosteter [bgutil-Provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider):
@@ -155,6 +168,10 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 | `POT_PROVIDER_URL` | – | PO-Token-Provider, z. B. `http://pot-provider:4416` |
 | `RYD_API` | `https://returnyoutubedislikeapi.com` | Return-YouTube-Dislike-API |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
+| `ARCHIVE_DIR` | `/data/archive` (Docker) | Ablage für Archiv und Downloads |
+| `ARCHIVE_DEFAULT_QUOTA_GB` | `10` | Startwert des Standard-Kontingents (danach in der Verwaltung änderbar) |
+| `ARCHIVE_CONCURRENCY` | `1` | Gleichzeitige yt-dlp-Downloads |
+| `DOWNLOAD_KEEP_HOURS` | `6` | So lange bleibt eine für „Herunterladen“ vorbereitete Datei auf dem Server |
 | `VPN_CONTROL_URL` / `VPN_CONTROL_API_KEY` | – | gluetun-Steuerserver für automatischen Serverwechsel |
 | `VPN_AUTO_ROTATE` | `true` | Bei Bot-Prüfungen automatisch wechseln |
 | `VPN_ROTATE_COOLDOWN_MINUTES` | `10` | Mindestabstand zwischen automatischen Wechseln |

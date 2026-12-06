@@ -5,6 +5,8 @@ import { api, type Subscription } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Icon, type IconName } from './Icon';
 import { Avatar, Menu } from './ui';
+import { dismiss, useDownloads } from '../lib/downloads';
+import { qualityLabel } from '../lib/format';
 
 export function Logo() {
   return (
@@ -157,6 +159,35 @@ function VpnStatus() {
   );
 }
 
+/** Downloads being prepared on the server (survives navigation). */
+function DownloadTray() {
+  const list = useDownloads();
+  if (!list.length) return null;
+  return (
+    <div className="dl-tray" role="status">
+      {list.map((d) => (
+        <div key={d.id} className="dl-item">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="t">{d.title}</div>
+            <div className="s">
+              {qualityLabel(d.quality)} ·{' '}
+              {d.status === 'error' ? `Fehler: ${d.error ?? 'unbekannt'}` : d.status === 'done' ? 'Fertig – Download startet' : d.status === 'queued' ? 'Wartet…' : `Wird vorbereitet ${Math.round(d.progress * 100)} %`}
+            </div>
+            {d.status !== 'error' && (
+              <div className="meter">
+                <div style={{ width: `${d.progress * 100}%` }} />
+              </div>
+            )}
+          </div>
+          <button className="icon-btn" aria-label="Ausblenden" onClick={() => dismiss(d.id)}>
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function UserMenu() {
   const { user, logout } = useAuth();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -232,6 +263,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <SideLink to="/feed/playlists" icon="playlist" label="Playlists" />
         <SideLink to="/playlist?list=watch_later" icon="clock" label="Später ansehen" />
         <SideLink to="/playlist?list=liked" icon="like" label="Videos mit „Mag ich“" />
+        <SideLink to="/feed/archive" icon="archive" label="Archiv" />
         <SideLink to="/feed/stats" icon="stats" label="Statistiken" />
       </div>
       <div className="side-section">
@@ -327,6 +359,7 @@ export function Layout() {
         <main className={`main ${mode === 'full' ? 'with-sidebar' : mode === 'mini' ? 'with-mini' : ''}`}>
           <Outlet />
         </main>
+        <DownloadTray />
       </div>
       {drawer && (
         <>
