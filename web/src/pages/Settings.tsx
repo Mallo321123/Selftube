@@ -389,6 +389,12 @@ function AdminSettings() {
   const toast = useToast();
   const users = useQuery({ queryKey: ['admin-users'], queryFn: () => api<{ users: any[]; registration: 'open' | 'closed' }>('/api/admin/users') });
   const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean }>('/api/health/streams') });
+  const vpn = useQuery({
+    queryKey: ['vpn'],
+    queryFn: () => api<{ enabled: boolean; autoRotate: boolean; status?: string; ip?: string; lastRotation?: string; lastReason?: string; rotations: number; lastError?: string; rotating: boolean }>('/api/admin/vpn'),
+    refetchInterval: (q) => (q.state.data?.rotating ? 2000 : false),
+  });
+  const [rotating, setRotating] = useState(false);
   const [form, setForm] = useState({ username: '', password: '', isAdmin: false });
   return (
     <>
@@ -499,6 +505,50 @@ function AdminSettings() {
           <Icon name="add" /> Anlegen
         </button>
       </form>
+      <h3 style={{ marginTop: 32 }}>VPN</h3>
+      {!vpn.data?.enabled ? (
+        <p className="muted">
+          Nicht eingerichtet. Mit dem optionalen gluetun-Container läuft der YouTube-Verkehr über einen VPN-Anbieter, und Selftube wechselt bei Bot-Prüfungen
+          automatisch den Server (siehe README).
+        </p>
+      ) : (
+        <div className="card-box">
+          <div style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 16px' }}>
+            <span className="muted">Status</span>
+            <span>{vpn.data.rotating || rotating ? 'Wechsle Server…' : vpn.data.status === 'running' ? '🟢 Verbunden' : (vpn.data.status ?? 'unbekannt')}</span>
+            <span className="muted">Öffentliche IP</span>
+            <span>{vpn.data.ip ?? '–'}</span>
+            <span className="muted">Automatischer Wechsel</span>
+            <span>{vpn.data.autoRotate ? 'an (bei wiederholten Bot-Prüfungen)' : 'aus'}</span>
+            <span className="muted">Wechsel bisher</span>
+            <span>
+              {vpn.data.rotations}
+              {vpn.data.lastRotation && ` · zuletzt ${new Date(vpn.data.lastRotation).toLocaleString('de-DE')} (${vpn.data.lastReason})`}
+            </span>
+          </div>
+          {vpn.data.lastError && <div className="error">{vpn.data.lastError}</div>}
+          <button
+            className="pill"
+            style={{ marginTop: 12 }}
+            disabled={rotating || vpn.data.rotating}
+            onClick={async () => {
+              setRotating(true);
+              try {
+                const r = await api<{ ok: boolean }>('/api/admin/vpn/rotate', { method: 'POST' });
+                toast(r.ok ? 'VPN-Server gewechselt' : 'Wechsel fehlgeschlagen');
+              } catch (e: any) {
+                toast(e.message);
+              } finally {
+                setRotating(false);
+                void vpn.refetch();
+                void health.refetch();
+              }
+            }}
+          >
+            <Icon name="replay" /> Server jetzt wechseln
+          </button>
+        </div>
+      )}
       <h3 style={{ marginTop: 32 }}>Stream-Abruf</h3>
       <p className="muted">Reihenfolge der YouTube-Clients: {health.data?.clients.join(' → ')} → {health.data?.ytdlp ? 'yt-dlp' : '(yt-dlp deaktiviert)'}</p>
       <table className="tbl">

@@ -58,6 +58,27 @@ Das betrifft vor allem IPs von Rechenzentren (Hetzner, OVH …). Abhilfe:
 - Selftube zu Hause betreiben (private IP), **oder**
 - nur den YouTube-Verkehr über einen HTTP-Proxy mit privater IP schicken: `YT_PROXY=http://user:pass@host:port`. Das gilt für Metadaten, Streams und yt-dlp.
 
+### VPN mit automatischem Serverwechsel
+
+Der optionale Container [gluetun](https://github.com/qdm12/gluetun) leitet nur den YouTube-Verkehr über einen VPN-Anbieter: Metadaten, Video-Streams und yt-dlp. RSS-Feeds, SponsorBlock und der Zugriff auf die App laufen weiter direkt.
+
+1. In `.env` die Zugangsdaten des Anbieters eintragen (Vorlage im unteren Teil von `.env.example`, Anbieter-Liste im [gluetun-Wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers)) und setzen:
+   ```env
+   YT_PROXY=http://gluetun:8888
+   VPN_CONTROL_URL=http://gluetun:8000
+   VPN_CONTROL_API_KEY=<openssl rand -hex 24>
+   ```
+2. Mit Profil starten: `docker compose --profile vpn up -d`
+
+Wenn YouTube wiederholt mit Bot-Prüfungen antwortet, startet Selftube das VPN über die Steuer-API von gluetun neu und bekommt damit einen anderen Server und eine neue IP. Auslöser sind:
+
+- `VPN_BOT_THRESHOLD` (Standard 3) Bot-Prüfungen in Folge, auch wenn yt-dlp das Video noch retten konnte. Dann wird im Hintergrund gewechselt.
+- Kein Abrufweg funktioniert mehr. Dann wird sofort gewechselt und das Video erneut geladen.
+
+Zwischen zwei automatischen Wechseln liegen mindestens `VPN_ROTATE_COOLDOWN_MINUTES` (Standard 10). Mehrere Länder in `VPN_SERVER_COUNTRIES` bedeuten mehr Server zum Durchwechseln. Status, öffentliche IP und einen Button für den manuellen Wechsel findest du unter *Einstellungen → Verwaltung*.
+
+Hinweis: VPN-IPs teilen sich viele Nutzer und werden von YouTube teils genauso geprüft wie Rechenzentrums-IPs. Wie gut das funktioniert, hängt vom Anbieter ab.
+
 ### Performance
 
 - Feeds, Verlauf und Playlists sind reine SQL-Abfragen mit passenden Indizes.
@@ -80,6 +101,10 @@ Das betrifft vor allem IPs von Rechenzentren (Hetzner, OVH …). Abhilfe:
 | `FEED_REFRESH_MINUTES` | `30` | Abfrageintervall der Abo-Feeds |
 | `SPONSORBLOCK_API` | `https://sponsor.ajay.app` | Eigene SponsorBlock-Instanz möglich |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
+| `VPN_CONTROL_URL` / `VPN_CONTROL_API_KEY` | – | gluetun-Steuerserver für automatischen Serverwechsel |
+| `VPN_AUTO_ROTATE` | `true` | Bei Bot-Prüfungen automatisch wechseln |
+| `VPN_ROTATE_COOLDOWN_MINUTES` | `10` | Mindestabstand zwischen automatischen Wechseln |
+| `VPN_BOT_THRESHOLD` | `3` | Bot-Prüfungen in Folge bis zum Wechsel |
 
 ### Google-Konto (optional)
 

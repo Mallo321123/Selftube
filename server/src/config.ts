@@ -42,6 +42,18 @@ export const config = {
 
   sponsorblockApi: (env.SPONSORBLOCK_API ?? 'https://sponsor.ajay.app').replace(/\/$/, ''),
 
+  /** Optional gluetun control server for automatic VPN server rotation. */
+  vpn: {
+    controlUrl: (env.VPN_CONTROL_URL || '').replace(/\/$/, '') || undefined,
+    apiKey: env.VPN_CONTROL_API_KEY || undefined,
+    autoRotate: env.VPN_AUTO_ROTATE !== 'false',
+    /** Minimum minutes between automatic rotations. */
+    cooldownMin: int(env.VPN_ROTATE_COOLDOWN_MINUTES, 10),
+    /** Consecutive bot checks (even if yt-dlp still worked) before rotating. */
+    botThreshold: int(env.VPN_BOT_THRESHOLD, 3),
+    pollMs: int(env.VPN_POLL_MS, 1000),
+  },
+
   google: {
     clientId: env.GOOGLE_CLIENT_ID || undefined,
     clientSecret: env.GOOGLE_CLIENT_SECRET || undefined,

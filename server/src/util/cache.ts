@@ -30,6 +30,10 @@ export class TtlCache<V> {
     this.map.delete(key);
   }
 
+  clear(): void {
+    this.map.clear();
+  }
+
   /** Returns the cached value or computes it once even under concurrent callers. */
   async wrap(key: string, fn: () => Promise<V>, ttl?: (v: V) => number): Promise<V> {
     const hit = this.get(key);

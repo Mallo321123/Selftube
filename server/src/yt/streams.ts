@@ -4,6 +4,7 @@ import { request } from 'undici';
 import { config } from '../config.js';
 import { TtlCache } from '../util/cache.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
+import { isBotCheck, onVpnRotated, reportBotSignal, rotateVpn, vpnEnabled } from './vpn.js';
 
 const execFileP = promisify(execFile);
 
@@ -319,13 +320,13 @@ async function viaYtdlp(id: string): Promise<ResolvedStreams> {
   };
 }
 
-async function resolve(id: string): Promise<ResolvedStreams> {
+async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; innertubeBot: boolean }> {
   const reasons: string[] = [];
   for (const client of orderedClients()) {
     try {
       const r = await viaInnertube(id, client);
       mark(client, true);
-      return r;
+      return { result: r, innertubeBot: false };
     } catch (e: any) {
       mark(client, false);
       const msg = String(e?.message ?? e).slice(0, 160);
@@ -335,15 +336,37 @@ async function resolve(id: string): Promise<ResolvedStreams> {
       if (/private|removed|terminated|does not exist|copyright/i.test(msg)) break;
     }
   }
+  const innertubeBot = isBotCheck(reasons);
   if (config.ytdlpEnabled) {
     try {
-      return await viaYtdlp(id);
+      return { result: await viaYtdlp(id), innertubeBot };
     } catch (e: any) {
       reasons.push(`yt-dlp: ${String(e?.stderr || e?.message || e).trim().split('\n').pop()?.slice(0, 200)}`);
     }
   }
   throw new StreamError('Video konnte nicht geladen werden', reasons);
 }
+
+async function resolve(id: string): Promise<ResolvedStreams> {
+  try {
+    const { result, innertubeBot } = await resolveOnce(id);
+    reportBotSignal(innertubeBot);
+    return result;
+  } catch (e) {
+    // Nothing worked and YouTube is bot-checking this IP: switch VPN server and retry once.
+    if (e instanceof StreamError && isBotCheck(e.reasons) && vpnEnabled() && config.vpn.autoRotate) {
+      if (await rotateVpn('Bot-Prüfung – kein Abrufweg funktionierte')) return (await resolveOnce(id)).result;
+    }
+    throw e;
+  }
+}
+
+// Stream URLs and sessions are bound to the exit IP – start fresh after a VPN switch.
+onVpnRotated(() => {
+  cache.clear();
+  clientHealth.clear();
+  resetYt();
+});
 
 /** Keeps yt-dlp up to date – YouTube changes break old versions within weeks. */
 export function startYtdlpUpdater(log: (m: string) => void): void {

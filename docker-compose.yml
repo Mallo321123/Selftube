@@ -16,9 +16,17 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       FEED_REFRESH_MINUTES: ${FEED_REFRESH_MINUTES:-30}
+      # VPN (optional, see the "vpn" profile below)
+      VPN_CONTROL_URL: ${VPN_CONTROL_URL:-}
+      VPN_CONTROL_API_KEY: ${VPN_CONTROL_API_KEY:-}
+      VPN_AUTO_ROTATE: ${VPN_AUTO_ROTATE:-true}
+      VPN_ROTATE_COOLDOWN_MINUTES: ${VPN_ROTATE_COOLDOWN_MINUTES:-10}
     depends_on:
       db:
         condition: service_healthy
+      gluetun:
+        condition: service_healthy
+        required: false
 
   db:
     image: postgres:18-alpine
@@ -34,6 +42,29 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Optional: route all YouTube traffic through a VPN provider.
+  # Start with: docker compose --profile vpn up -d
+  gluetun:
+    image: qmcgaw/gluetun:v3
+    profiles: [vpn]
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-mullvad}
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      # Several countries = more servers to rotate through after bot checks
+      SERVER_COUNTRIES: ${VPN_SERVER_COUNTRIES:-Germany,Netherlands,Switzerland,Austria}
+      HTTPPROXY: "on"
+      HTTPPROXY_STEALTH: "on"
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"apikey","apikey":"${VPN_CONTROL_API_KEY:-}"}'
+      TZ: ${TZ:-Europe/Berlin}
+    # no ports published: only reachable by selftube inside the compose network
 
 volumes:
   db:

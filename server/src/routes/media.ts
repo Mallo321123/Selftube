@@ -5,7 +5,8 @@ import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { config } from '../config.js';
-import { requireUser } from '../auth.js';
+import { requireAdmin, requireUser } from '../auth.js';
+import { rotateVpn, vpnState } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
@@ -143,6 +144,17 @@ export async function mediaRoutes(app: FastifyInstance) {
     } catch (e) {
       return streamErrorReply(reply, e);
     }
+  });
+
+  app.get('/api/admin/vpn', async (req) => {
+    requireAdmin(req);
+    return vpnState();
+  });
+
+  app.post('/api/admin/vpn/rotate', async (req) => {
+    requireAdmin(req);
+    const ok = await rotateVpn('Manuell in der Verwaltung', true);
+    return { ok, state: await vpnState() };
   });
 
   app.get('/api/health/streams', async (req) => {
