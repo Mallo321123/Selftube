@@ -19,6 +19,7 @@ import { startScheduler } from './yt/feeds.js';
 import { RateLimiter } from './security/limiter.js';
 import { securityEvent } from './security/log.js';
 import { startYtdlpUpdater } from './yt/streams.js';
+import { startVpnMonitor } from './yt/vpn.js';
 import { dataRoutes } from './routes/data.js';
 
 const app = Fastify({
@@ -127,6 +128,7 @@ const timer = startScheduler((m) => app.log.info(m));
 // Expired sessions are useless – remove them hourly.
 setInterval(() => void sql`DELETE FROM sessions WHERE expires_at < now()`.catch(() => {}), 3600_000).unref();
 startYtdlpUpdater((m) => app.log.info(m));
+startVpnMonitor((m) => app.log.info(m));
 
 const shutdown = async () => {
   clearInterval(timer);

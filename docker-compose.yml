@@ -28,6 +28,8 @@ services:
       VPN_CONTROL_API_KEY: ${VPN_CONTROL_API_KEY:-}
       VPN_AUTO_ROTATE: ${VPN_AUTO_ROTATE:-true}
       VPN_ROTATE_COOLDOWN_MINUTES: ${VPN_ROTATE_COOLDOWN_MINUTES:-10}
+      VPN_MAX_ATTEMPTS: ${VPN_MAX_ATTEMPTS:-5}
+      VPN_CHECK_MINUTES: ${VPN_CHECK_MINUTES:-15}
       # PO tokens (optional, see the "pot" profile below), e.g. http://pot-provider:4416
       POT_PROVIDER_URL: ${POT_PROVIDER_URL:-}
     networks: [default, pot]

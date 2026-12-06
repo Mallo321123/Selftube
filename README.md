@@ -80,12 +80,15 @@ Der optionale Container [gluetun](https://github.com/qdm12/gluetun) leitet nur d
    ```
 2. Mit Profil starten: `docker compose --profile vpn up -d`
 
-Wenn YouTube wiederholt mit Bot-Prüfungen antwortet, startet Selftube das VPN über die Steuer-API von gluetun neu und bekommt damit einen anderen Server und eine neue IP. Auslöser sind:
+Wenn YouTube mit Bot-Prüfungen antwortet, startet Selftube das VPN über die Steuer-API von gluetun neu und bekommt damit einen anderen Server und eine neue IP. Auslöser sind:
 
 - `VPN_BOT_THRESHOLD` (Standard 3) Bot-Prüfungen in Folge, auch wenn yt-dlp das Video noch retten konnte. Dann wird im Hintergrund gewechselt.
 - Kein Abrufweg funktioniert mehr. Dann wird sofort gewechselt und das Video erneut geladen.
+- Die regelmäßige Prüfung (alle `VPN_CHECK_MINUTES`, Standard 15) stellt fest, dass die aktuelle IP blockiert ist. So wird gewechselt, bevor jemand auf einen Fehler stößt.
 
-Zwischen zwei automatischen Wechseln liegen mindestens `VPN_ROTATE_COOLDOWN_MINUTES` (Standard 10). Mehrere Länder in `VPN_SERVER_COUNTRIES` bedeuten mehr Server zum Durchwechseln. Status, öffentliche IP und einen Button für den manuellen Wechsel findest du unter *Einstellungen → Verwaltung*.
+Jeder neue Server wird **vor der Nutzung getestet**: Selftube schickt eine kleine Abfrage für ein bekanntes Video. Ist auch die neue IP blockiert, geht es direkt zum nächsten Server, bis zu `VPN_MAX_ATTEMPTS` (Standard 5) Versuche. Blockierte IPs merkt sich Selftube 6 Stunden lang und überspringt sie, falls gluetun wieder bei ihnen landet. Anfragen, die während eines Wechsels eintreffen, warten auf den neuen Server, statt in den halb abgebauten Tunnel zu laufen.
+
+Zwischen zwei automatischen Wechseln liegen mindestens `VPN_ROTATE_COOLDOWN_MINUTES` (Standard 10). Mehrere Länder in `VPN_SERVER_COUNTRIES` bedeuten mehr Server zum Durchwechseln. Status, Standort der IP, die zuletzt genutzten IPs mit Prüfergebnis und einen Button für den manuellen Wechsel findest du unter *Einstellungen → Verwaltung*.
 
 Hinweis: VPN-IPs teilen sich viele Nutzer und werden von YouTube teils genauso geprüft wie Rechenzentrums-IPs. Wie gut das funktioniert, hängt vom Anbieter ab.
 
@@ -156,6 +159,8 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 | `VPN_AUTO_ROTATE` | `true` | Bei Bot-Prüfungen automatisch wechseln |
 | `VPN_ROTATE_COOLDOWN_MINUTES` | `10` | Mindestabstand zwischen automatischen Wechseln |
 | `VPN_BOT_THRESHOLD` | `3` | Bot-Prüfungen in Folge bis zum Wechsel |
+| `VPN_MAX_ATTEMPTS` | `5` | Serverwechsel pro Rotation, bis einer den Test besteht |
+| `VPN_CHECK_MINUTES` | `15` | Abstand der Hintergrundprüfung der aktuellen IP (`0` = aus) |
 
 ### Google-Konto (optional)
 

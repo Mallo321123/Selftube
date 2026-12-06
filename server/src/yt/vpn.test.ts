@@ -76,6 +76,35 @@ describe('vpn rotation', () => {
     expect((await vpn.vpnState()).ip).toBe(IPS[1]);
   });
 
+  it('keeps switching until the canary passes and remembers blocked IPs', async () => {
+    const verdicts: Record<string, 'ok' | 'blocked'> = { [IPS[1]]: 'blocked', [IPS[2]]: 'blocked', [IPS[3]]: 'ok' };
+    vpn.setCanary(async () => verdicts[IPS[ipIndex]] ?? 'ok');
+    expect(await vpn.rotateVpn('test', true)).toBe(true);
+    let s = await vpn.vpnState();
+    expect(s.ip).toBe(IPS[3]);
+    expect(s.rotations).toBe(3);
+    expect(s.history.find((h) => h.ip === IPS[1])?.status).toBe('blocked');
+    expect(s.history.find((h) => h.ip === IPS[3])?.status).toBe('ok');
+
+    // next rotation: IP 0 is new, 1 and 2 are skipped without testing
+    verdicts[IPS[0]] = 'blocked';
+    let canaryCalls = 0;
+    vpn.setCanary(async () => (canaryCalls++, verdicts[IPS[ipIndex]] ?? 'ok'));
+    await vpn.rotateVpn('again', true);
+    s = await vpn.vpnState();
+    expect(canaryCalls).toBe(1); // only IP 0 was tested, 1+2 skipped, 3 = the one we left
+    expect(s.lastError).toMatch(/alle von YouTube blockiert/);
+    vpn.setCanary(async () => 'ok');
+  });
+
+  it('gives up after VPN_MAX_ATTEMPTS', async () => {
+    vpn.setCanary(async () => 'blocked');
+    expect(await vpn.rotateVpn('test', true)).toBe(false);
+    const puts = calls.filter((c) => c.endsWith('{"status":"running"}'));
+    expect(puts).toHaveLength(5);
+    vpn.setCanary(async () => 'ok');
+  });
+
   it('respects the cooldown for automatic rotations', async () => {
     expect(await vpn.rotateVpn('auto')).toBe(true);
     expect(await vpn.rotateVpn('auto again')).toBe(false);
@@ -94,9 +123,19 @@ describe('vpn rotation', () => {
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(true);
   });
 
+  it('the periodic check rotates away from a blocked IP', async () => {
+    vpn.setCanary(async () => (ipIndex === 0 ? 'blocked' : 'ok'));
+    await vpn.vpnHealthTick();
+    const s = await vpn.vpnState();
+    expect(s.ip).toBe(IPS[1]);
+    expect(s.history.find((h) => h.ip === IPS[0])?.status).toBe('blocked');
+    vpn.setCanary(async () => 'ok');
+  });
+
   it('detects bot-check messages', () => {
     expect(vpn.isBotCheck(['VISIONOS: LOGIN_REQUIRED: Melde dich an, damit wir sehen, dass du kein Bot bist'])).toBe(true);
     expect(vpn.isBotCheck(["yt-dlp: ERROR: Sign in to confirm you're not a bot"])).toBe(true);
+    expect(vpn.isBotCheck(["yt-dlp: ERROR: [youtube] x: Sign in to confirm you're human."])).toBe(true);
     expect(vpn.isBotCheck(['IOS: stream URL rejected (403 / PO token required)'])).toBe(false);
   });
 });

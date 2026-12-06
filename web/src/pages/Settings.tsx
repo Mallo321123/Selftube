@@ -565,7 +565,21 @@ function AdminSettings() {
   const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean; pot?: { enabled: boolean; reachable?: boolean; version?: string; lastOk?: string; lastError?: string; cached: number } }>('/api/health/streams') });
   const vpn = useQuery({
     queryKey: ['vpn'],
-    queryFn: () => api<{ enabled: boolean; autoRotate: boolean; status?: string; ip?: string; lastRotation?: string; lastReason?: string; rotations: number; lastError?: string; rotating: boolean }>('/api/admin/vpn'),
+    queryFn: () =>
+      api<{
+        enabled: boolean;
+        autoRotate: boolean;
+        status?: string;
+        ip?: string;
+        location?: string;
+        lastRotation?: string;
+        lastReason?: string;
+        rotations: number;
+        lastError?: string;
+        rotating: boolean;
+        lastCanary?: string;
+        history: { ip: string; country?: string; city?: string; org?: string; status: 'ok' | 'blocked' | 'unknown'; checkedAt?: string; since: string }[];
+      }>('/api/admin/vpn'),
     refetchInterval: (q) => (q.state.data?.rotating ? 2000 : false),
   });
   const [rotating, setRotating] = useState(false);
@@ -691,9 +705,14 @@ function AdminSettings() {
             <span className="muted">Status</span>
             <span>{vpn.data.rotating || rotating ? 'Wechsle Server…' : vpn.data.status === 'running' ? '🟢 Verbunden' : (vpn.data.status ?? 'unbekannt')}</span>
             <span className="muted">Öffentliche IP</span>
-            <span>{vpn.data.ip ?? '–'}</span>
+            <span>
+              {vpn.data.ip ?? '–'}
+              {vpn.data.location && <span className="muted"> · {vpn.data.location}</span>}
+            </span>
             <span className="muted">Automatischer Wechsel</span>
-            <span>{vpn.data.autoRotate ? 'an (bei wiederholten Bot-Prüfungen)' : 'aus'}</span>
+            <span>{vpn.data.autoRotate ? 'an – bei Bot-Prüfungen, neue Server werden vor der Nutzung getestet' : 'aus'}</span>
+            <span className="muted">Letzte Prüfung</span>
+            <span>{vpn.data.lastCanary ? new Date(vpn.data.lastCanary).toLocaleString('de-DE') : 'noch keine'}</span>
             <span className="muted">Wechsel bisher</span>
             <span>
               {vpn.data.rotations}
@@ -701,6 +720,28 @@ function AdminSettings() {
             </span>
           </div>
           {vpn.data.lastError && <div className="error">{vpn.data.lastError}</div>}
+          {vpn.data.history.length > 0 && (
+            <>
+              <div className="muted" style={{ marginTop: 14, marginBottom: 6 }}>
+                Zuletzt genutzte Ausgangs-IPs (blockierte werden 6 Stunden lang übersprungen)
+              </div>
+              <table className="tbl">
+                <tbody>
+                  {vpn.data.history.map((h) => (
+                    <tr key={h.ip}>
+                      <td>{h.status === 'ok' ? '🟢' : h.status === 'blocked' ? '🔴' : '⚪'}</td>
+                      <td style={{ fontFamily: 'monospace' }}>{h.ip}</td>
+                      <td className="muted">{[h.city, h.country].filter(Boolean).join(', ') || '–'}</td>
+                      <td className="muted">
+                        {h.status === 'ok' ? 'funktioniert' : h.status === 'blocked' ? 'von YouTube blockiert' : 'nicht geprüft'}
+                        {h.checkedAt && ` · ${new Date(h.checkedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
           <button
             className="pill"
             style={{ marginTop: 12 }}

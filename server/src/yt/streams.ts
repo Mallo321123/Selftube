@@ -4,7 +4,7 @@ import { request } from 'undici';
 import { config } from '../config.js';
 import { TtlCache } from '../util/cache.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
-import { isBotCheck, onVpnRotated, reportBotSignal, rotateVpn, vpnEnabled } from './vpn.js';
+import { isBotCheck, onVpnRotated, reportBotSignal, rotateVpn, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
 import { clearPoTokens, getPoToken, potEnabled } from './potoken.js';
 
 const execFileP = promisify(execFile);
@@ -392,18 +392,51 @@ async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; inner
 }
 
 async function resolve(id: string): Promise<ResolvedStreams> {
+  // Don't fire requests into a tunnel that is being rebuilt.
+  await waitForRotation();
   try {
     const { result, innertubeBot } = await resolveOnce(id);
     reportBotSignal(innertubeBot);
     return result;
   } catch (e) {
-    // Nothing worked and YouTube is bot-checking this IP: switch VPN server and retry once.
-    if (e instanceof StreamError && isBotCheck(e.reasons) && vpnEnabled() && config.vpn.autoRotate) {
-      if (await rotateVpn('Bot-Prüfung – kein Abrufweg funktionierte')) return (await resolveOnce(id)).result;
+    if (!(e instanceof StreamError) || !isBotCheck(e.reasons) || !vpnEnabled()) throw e;
+    reportBotSignal(true);
+    // Nothing worked and YouTube is bot-checking this IP: switch to a verified
+    // VPN server (several attempts if needed) and retry once.
+    if (config.vpn.autoRotate && (await rotateVpn('Bot-Prüfung – kein Abrufweg funktionierte'))) {
+      try {
+        return (await resolveOnce(id)).result;
+      } catch (e2) {
+        e = e2;
+      }
+    }
+    if (e instanceof StreamError) {
+      const v = await vpnState().catch(() => null);
+      if (v?.lastError) e.reasons.push(`VPN: ${v.lastError}`);
+      else if (v?.ip) e.reasons.push(`VPN: aktuelle IP ${v.ip}${v.location ? ` (${v.location})` : ''} wird ebenfalls geprüft – bitte gleich erneut versuchen`);
     }
     throw e;
   }
 }
+
+// Canary for the VPN: is the current exit IP bot-checked? Uses the app clients
+// (the ones that normally deliver full quality) with a tiny player request.
+setCanary(async () => {
+  const s = await yt();
+  const clients = configuredClients().filter((c) => !NEEDS_POT.has(c)).slice(0, 2);
+  let sawBot = false;
+  for (const c of clients) {
+    try {
+      const info: any = await s.getBasicInfo(config.vpn.canaryVideo, { client: c as any });
+      const ps = info.playability_status;
+      if (!ps?.status || ps.status === 'OK') return 'ok';
+      if (isBotCheck([`${ps.status}: ${ps.reason ?? ''}`])) sawBot = true;
+    } catch (err: any) {
+      if (isBotCheck([String(err?.message ?? err)])) sawBot = true;
+    }
+  }
+  return sawBot ? 'blocked' : 'unknown';
+});
 
 // Stream URLs and sessions are bound to the exit IP – start fresh after a VPN switch.
 onVpnRotated(() => {

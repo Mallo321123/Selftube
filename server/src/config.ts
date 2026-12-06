@@ -71,6 +71,12 @@ export const config = {
     cooldownMin: int(env.VPN_ROTATE_COOLDOWN_MINUTES, 10),
     /** Consecutive bot checks (even if yt-dlp still worked) before rotating. */
     botThreshold: int(env.VPN_BOT_THRESHOLD, 3),
+    /** Server switches per rotation until one passes the test request. */
+    maxAttempts: Math.max(1, int(env.VPN_MAX_ATTEMPTS, 5)),
+    /** Minutes between background checks of the current exit IP (0 = off). */
+    canaryMinutes: int(env.VPN_CHECK_MINUTES, 15),
+    /** Public, long-lived video used for the test request. */
+    canaryVideo: /^[\w-]{11}$/.test(env.VPN_CHECK_VIDEO ?? '') ? env.VPN_CHECK_VIDEO! : 'jNQXAC9IVRw',
     pollMs: int(env.VPN_POLL_MS, 1000),
   },
 
