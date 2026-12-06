@@ -136,13 +136,22 @@ function record(p: PublicIp, status: ExitInfo['status']) {
   const now = new Date().toISOString();
   const cur = history.find((h) => h.ip === p.ip);
   if (cur) {
-    Object.assign(cur, { status, checkedAt: now, country: p.country ?? cur.country, city: p.city ?? cur.city, org: p.org ?? cur.org });
+    Object.assign(cur, { status, checkedAt: status === 'unknown' ? undefined : now, country: p.country ?? cur.country, city: p.city ?? cur.city, org: p.org ?? cur.org });
   } else {
     history.unshift({ ...p, status, checkedAt: status === 'unknown' ? undefined : now, since: now });
     history = history.slice(0, 15);
   }
   if (status === 'blocked') blocked.set(p.ip, Date.now());
   if (status === 'ok') blocked.delete(p.ip);
+}
+
+/**
+ * Makes `p` the current exit IP. A node is "unknown" until it has been tested
+ * since it became current – an old verdict from an earlier visit does not count.
+ */
+function useIp(p: PublicIp) {
+  state.ip = p.ip;
+  record(p, 'unknown');
 }
 
 /** Marks the current exit IP as blocked (seen in real stream requests). */
@@ -198,13 +207,13 @@ export function rotateVpn(reason: string, manual = false): Promise<boolean> {
           return true; // VPN is up, nothing more we can check
         }
         tried.push(p.ip);
-        state.ip = p.ip;
-        // gluetun picks a random server – skip IPs that were blocked recently
-        if (p.ip === before) continue;
-        if (isBlocked(p.ip)) {
-          record(p, 'blocked');
+        // gluetun picks a random server – skip the IP we left and IPs that were
+        // blocked recently (their verdict stays as it is)
+        if (p.ip === before || isBlocked(p.ip)) {
+          state.ip = p.ip;
           continue;
         }
+        useIp(p); // untested = unknown until the canary has answered
         notify(); // fresh YouTube session for the new IP before testing it
         const verdict = await runCanary();
         record(p, verdict);
@@ -273,7 +282,7 @@ export async function vpnHealthTick(): Promise<void> {
     if (p.ip !== state.ip) {
       // gluetun reconnected on its own (or first tick after start)
       if (state.ip) notify();
-      state.ip = p.ip;
+      useIp(p);
     }
     const verdict = await runCanary();
     record(p, verdict);
@@ -314,13 +323,28 @@ export async function vpnState(): Promise<VpnState> {
       if (p) {
         s.ip = p.ip;
         s.location = [p.city, p.country].filter(Boolean).join(', ') || undefined;
-        state.ip = p.ip;
+        if (p.ip !== state.ip) useIp(p);
       }
     } else s.ip = state.ip;
   } catch (e: any) {
     s.lastError = String(e?.message ?? e);
   }
   return s;
+}
+
+export interface VpnSummary {
+  enabled: boolean;
+  /** verdict for the exit IP in use right now; 'switching' while a rotation runs */
+  status: 'ok' | 'blocked' | 'unknown' | 'switching';
+  checkedAt?: string;
+}
+
+/** Cheap status for every user (no gluetun request, no IP). */
+export function vpnSummary(): VpnSummary {
+  if (!vpnEnabled()) return { enabled: false, status: 'unknown' };
+  if (inflight) return { enabled: true, status: 'switching' };
+  const cur = state.ip ? history.find((h) => h.ip === state.ip) : undefined;
+  return { enabled: true, status: cur?.status ?? 'unknown', checkedAt: cur?.checkedAt };
 }
 
 /** For tests. */

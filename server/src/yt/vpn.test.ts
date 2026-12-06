@@ -132,6 +132,34 @@ describe('vpn rotation', () => {
     vpn.setCanary(async () => 'ok');
   });
 
+  it('summary: unknown until tested, then the verdict of the current node', async () => {
+    expect(vpn.vpnSummary()).toEqual({ enabled: true, status: 'unknown' }); // nothing tested yet
+    let release!: (v: 'ok' | 'blocked' | 'unknown') => void;
+    vpn.setCanary(() => new Promise((r) => (release = r)));
+    const tick = vpn.vpnHealthTick();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vpn.vpnSummary().status).toBe('unknown'); // IP known, canary still running
+    release('ok');
+    await tick;
+    expect(vpn.vpnSummary()).toMatchObject({ status: 'ok', checkedAt: expect.any(String) });
+
+    // while switching: "switching"; the new node is unknown until its canary answered
+    let release2: ((v: 'ok' | 'blocked' | 'unknown') => void) | undefined;
+    vpn.setCanary(() => new Promise((r) => (release2 = r)));
+    const rot = vpn.rotateVpn('test', true);
+    expect(vpn.vpnSummary().status).toBe('switching');
+    while (!release2) await new Promise((r) => setTimeout(r, 5));
+    release2('unknown'); // test failed without a verdict
+    await rot;
+    expect(vpn.vpnSummary()).toEqual({ enabled: true, status: 'unknown', checkedAt: undefined });
+
+    // all tested nodes blocked: the current one shows as blocked
+    vpn.setCanary(async () => 'blocked');
+    expect(await vpn.rotateVpn('test', true)).toBe(false);
+    expect(vpn.vpnSummary().status).toBe('blocked');
+    vpn.setCanary(async () => 'ok');
+  });
+
   it('detects bot-check messages', () => {
     expect(vpn.isBotCheck(['VISIONOS: LOGIN_REQUIRED: Melde dich an, damit wir sehen, dass du kein Bot bist'])).toBe(true);
     expect(vpn.isBotCheck(["yt-dlp: ERROR: Sign in to confirm you're not a bot"])).toBe(true);

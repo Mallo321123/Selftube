@@ -733,7 +733,7 @@ function AdminSettings() {
                       <td style={{ fontFamily: 'monospace' }}>{h.ip}</td>
                       <td className="muted">{[h.city, h.country].filter(Boolean).join(', ') || '–'}</td>
                       <td className="muted">
-                        {h.status === 'ok' ? 'funktioniert' : h.status === 'blocked' ? 'von YouTube blockiert' : 'nicht geprüft'}
+                        {h.status === 'ok' ? 'funktioniert' : h.status === 'blocked' ? 'von YouTube blockiert' : 'unbekannt – nicht getestet'}
                         {h.checkedAt && ` · ${new Date(h.checkedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`}
                       </td>
                     </tr>

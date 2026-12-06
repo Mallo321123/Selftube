@@ -122,6 +122,41 @@ function SearchBox() {
   );
 }
 
+type VpnSummary = { enabled: boolean; status: 'ok' | 'blocked' | 'unknown' | 'switching'; checkedAt?: string };
+const VPN_LABEL: Record<VpnSummary['status'], string> = {
+  ok: 'funktioniert',
+  blocked: 'von YouTube blockiert',
+  unknown: 'unbekannt (noch nicht getestet)',
+  switching: 'wechselt den Server…',
+};
+
+/** Global VPN status of the current exit node, visible to every user. */
+function VpnStatus() {
+  const { user } = useAuth();
+  const nav = useNavigate();
+  const q = useQuery({
+    queryKey: ['vpn-summary'],
+    queryFn: () => api<VpnSummary>('/api/vpn'),
+    enabled: !!user,
+    refetchInterval: (r) => (r.state.data?.status === 'switching' ? 3000 : 60_000),
+  });
+  const v = q.data;
+  if (!v?.enabled) return null;
+  const time = v.checkedAt ? ` · geprüft ${new Date(v.checkedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : '';
+  return (
+    <button
+      className={`vpn-status ${v.status}`}
+      title={`VPN: ${VPN_LABEL[v.status]}${time}`}
+      aria-label={`VPN-Status: ${VPN_LABEL[v.status]}`}
+      onClick={() => user?.isAdmin && nav('/settings/admin')}
+      style={{ cursor: user?.isAdmin ? 'pointer' : 'default' }}
+    >
+      <span className="dot" />
+      VPN
+    </button>
+  );
+}
+
 function UserMenu() {
   const { user, logout } = useAuth();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -282,6 +317,7 @@ export function Layout() {
           <SearchBox />
         </div>
         <div className="topbar-right">
+          <VpnStatus />
           <UserMenu />
         </div>
       </header>

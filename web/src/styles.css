@@ -296,6 +296,29 @@ img {
   gap: 8px;
   flex-shrink: 0;
 }
+.vpn-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: none;
+}
+.vpn-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+.vpn-status.ok .dot { background: #2ba640; }
+.vpn-status.blocked .dot { background: #e5333f; }
+.vpn-status.switching .dot { background: #f2a60c; animation: vpn-pulse 1s ease-in-out infinite; }
+@keyframes vpn-pulse { 50% { opacity: 0.3; } }
 .avatar-btn {
   width: 32px;
   height: 32px;

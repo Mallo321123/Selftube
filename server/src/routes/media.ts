@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { sql } from '../db.js';
 import { config } from '../config.js';
 import { requireAdmin, requireUser } from '../auth.js';
-import { rotateVpn, vpnState } from '../yt/vpn.js';
+import { rotateVpn, vpnState, vpnSummary } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, configuredClients, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
@@ -183,6 +183,11 @@ export async function mediaRoutes(app: FastifyInstance) {
     } catch (e) {
       return streamErrorReply(reply, e);
     }
+  });
+
+  app.get('/api/vpn', async (req) => {
+    requireUser(req);
+    return vpnSummary();
   });
 
   app.get('/api/admin/vpn', async (req) => {
