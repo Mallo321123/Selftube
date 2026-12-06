@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test:
+    name: Typecheck, Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p server
+      - run: npx tsc --noEmit -p web
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    name: Docker-Image
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      latest: ${{ steps.latest.outputs.is_latest }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # all tags, to find out whether this is the newest version
+
+      - name: Image-Namen bestimmen
+        id: image
+        # ghcr.io requires lowercase repository names
+        run: echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      # "latest" only moves when this tag is the highest stable version –
+      # tagging a fix for an older release must not overwrite it.
+      - name: Ist das die neueste Version?
+        id: latest
+        run: |
+          newest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+          if [[ "$GITHUB_REF_NAME" == "$newest" ]]; then
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Tag: $GITHUB_REF_NAME, neueste stabile Version: ${newest:-keine}"
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ steps.image.outputs.name }}
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.latest.outputs.is_latest }}
+            type=raw,value=latest,enable=${{ steps.latest.outputs.is_latest }}
+          labels: |
+            org.opencontainers.image.title=Selftube
+            org.opencontainers.image.description=Self-hosted, anonymous YouTube client
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # add linux/arm64 here for Raspberry Pi & co. (built via QEMU, slower)
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: GitHub-Release
+    needs: docker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Release erstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.docker.outputs.image }}
+          IS_LATEST: ${{ needs.docker.outputs.latest }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          prerelease=""
+          [[ "$version" == *-* ]] && prerelease="--prerelease"
+          latest_flag="--latest=false"
+          [[ "$IS_LATEST" == "true" ]] && latest_flag="--latest"
+          cat > notes.md <<EOF
+          ## Docker
+
+          \`\`\`bash
+          docker pull ${IMAGE}:${version}
+          \`\`\`
+
+          In \`docker-compose.yml\` statt \`build: .\` einfach \`image: ${IMAGE}:${version}\` (oder \`:latest\`) verwenden.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag $prerelease $latest_flag

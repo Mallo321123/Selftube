@@ -125,6 +125,22 @@ web/src
   pages/              Startseite, Watch, Shorts, Suche, Kanal, Verlauf, Playlists, Einstellungen
 ```
 
+## Releases & Docker-Images
+
+Ein neuer Git-Tag `vX.Y.Z` startet [`.github/workflows/release.yml`](.github/workflows/release.yml):
+
+1. Typecheck, Tests und Build
+2. Docker-Image nach `ghcr.io/<owner>/<repo>` mit den Tags `X.Y.Z` und – wenn es die höchste stabile Version ist – `X.Y` und `latest`
+3. GitHub-Release mit automatisch erzeugten Release-Notes
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Tags wie `v1.0.0-rc.1` werden als Pre-Release veröffentlicht und bekommen kein `latest`. Ein nachträglicher Fix-Tag für eine ältere Version (z. B. `v1.2.1` nach `v1.3.0`) verschiebt `latest` ebenfalls nicht.
+
+Fertiges Image statt eigenem Build: in `docker-compose.yml` `build: .` durch `image: ghcr.io/<owner>/<repo>:latest` ersetzen.
+
 ## Lizenz
 
 AGPL-3.0
