@@ -5,6 +5,7 @@ import { requireUser } from '../auth.js';
 import { attachProgress, filterKinds, rememberAvatars } from '../library.js';
 import { ensureChannels, enrichChannel } from '../yt/feeds.js';
 import type { FeedItem } from '../yt/normalize.js';
+import { letterAvatarSvg } from '../util/thumbs.js';
 import { getChannel, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
 
 async function withProgress(userId: number, items: FeedItem[]) {
@@ -93,7 +94,11 @@ export async function browseRoutes(app: FastifyInstance) {
     requireUser(req);
     const { id } = z.object({ id: z.string().regex(/^UC[\w-]{22}$/) }).parse(req.params);
     const url = await channelAvatar(id);
-    if (!url) return reply.code(404).header('cache-control', 'private, max-age=3600').send({ error: 'Kein Avatar' });
+    if (!url) {
+      // Letter avatar instead of a 404 (keeps reverse-proxy error counters quiet).
+      const [row] = await sql<{ name: string | null }[]>`SELECT name FROM channels WHERE id = ${id}`;
+      return reply.header('content-type', 'image/svg+xml').header('cache-control', 'private, max-age=86400').send(letterAvatarSvg(row?.name));
+    }
     return reply.header('cache-control', 'private, max-age=86400').redirect(url);
   });
 

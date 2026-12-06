@@ -25,6 +25,11 @@ Danach `http://localhost:3000` öffnen. **Das erste Konto wird automatisch Admin
 
 Hinter einem Reverse-Proxy (z. B. HAProxy, Caddy) setzt du `PUBLIC_URL=https://tube.example.org`. Session-Cookies werden dann automatisch als `Secure` markiert.
 
+**Hinweise für Reverse-Proxys:**
+- Video-Thumbnails (`/img/i.ytimg.com/vi/<id>/<größe>.jpg`) sind ohne Login abrufbar und als `public` cachebar. Ein Proxy-Cache, der bei Bildern Cookies entfernt, funktioniert dafür also. Avatare, Banner, Videos und die API brauchen das Session-Cookie und dürfen nicht über einen Cache mit Cookie-Entfernung laufen.
+- Fehlende Thumbnail-Größen ersetzt Selftube serverseitig durch kleinere, Kanäle ohne Avatar bekommen ein Buchstaben-Bild. So entstehen keine 404-Serien, die eine Scanner-Abwehr (z. B. HAProxy `http_err_rate`) als Angriff werten könnte. Den Selftube-Host von solchen Regeln auszunehmen, schadet trotzdem nicht.
+- Für flüssiges Streaming sollte der Proxy Antworten nicht puffern (nginx: `proxy_buffering off;`).
+
 ## Architektur
 
 ```

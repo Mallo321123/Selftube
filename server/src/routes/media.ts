@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { request } from 'undici';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { parseThumb, thumbFallbacks, thumbUrl, type ThumbRef } from '../util/thumbs.js';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { config } from '../config.js';
@@ -63,6 +64,34 @@ async function pipeUpstream(req: FastifyRequest, reply: FastifyReply, startUrl: 
     return;
   }
   return reply.code(502).send({ error: 'too many redirects' });
+}
+
+/**
+ * Serves a video thumbnail, falling back to smaller sizes when one doesn't exist
+ * (maxresdefault/oardefault are missing for many videos). Avoids bursts of 404s,
+ * which reverse-proxy scanner protection would count as an attack.
+ */
+async function serveThumb(reply: FastifyReply, t: ThumbRef) {
+  let last: { ct: string; body: Buffer } | null = null;
+  try {
+    for (const name of thumbFallbacks(t.name)) {
+      const res = await request(thumbUrl(t, name), { dispatcher: ytDispatcher, headers: { 'user-agent': UA }, headersTimeout: 10_000, bodyTimeout: 15_000 });
+      const body = Buffer.from(await res.body.arrayBuffer());
+      const ct = String(res.headers['content-type'] ?? 'image/jpeg');
+      if (res.statusCode === 200) {
+        return reply.code(200).header('content-type', ct).header('cache-control', 'public, max-age=604800, immutable').send(body);
+      }
+      if (res.statusCode !== 404) break;
+      last = { ct, body };
+    }
+  } catch {
+    return reply.code(502).header('cache-control', 'no-store').send({ error: 'Thumbnail nicht erreichbar' });
+  }
+  // No size exists (deleted/private video): serve YouTube's grey placeholder as 200.
+  if (last && last.ct.startsWith('image/')) {
+    return reply.code(200).header('content-type', last.ct).header('cache-control', 'public, max-age=86400').send(last.body);
+  }
+  return reply.code(502).header('cache-control', 'no-store').send({ error: 'Thumbnail nicht verfügbar' });
 }
 
 const sbCache = new TtlCache<any[]>(2000, 30 * 60_000);
@@ -173,10 +202,13 @@ export async function mediaRoutes(app: FastifyInstance) {
   });
 
   app.get('/img/:host/*', async (req, reply) => {
-    requireUser(req);
     const host = (req.params as any).host as string;
     if (!IMG_HOST.test(host)) return reply.code(400).send({ error: 'host not allowed' });
     const rest = req.url.slice(`/img/${host}`.length);
+    // Plain video thumbnails are public (cacheable by reverse proxies); everything else needs a login.
+    const thumbRef = parseThumb(host, rest);
+    if (thumbRef) return serveThumb(reply, thumbRef);
+    requireUser(req);
     return pipeUpstream(req, reply, `https://${host}${rest}`, IMG_HOST, 'private, max-age=604800, immutable');
   });
 
