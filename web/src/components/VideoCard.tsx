@@ -6,6 +6,7 @@ import { formatDuration, publishedLabel, shortThumb, thumb, viewsLabel } from '.
 import { Icon } from './Icon';
 import { Avatar, Menu, useToast } from './ui';
 import { SaveDialog } from './SaveDialog';
+import { useChannelBlock } from '../lib/blocked';
 
 export const videoHref = (v: VideoItem, list?: string) => (v.kind === 'short' ? `/shorts/${v.id}` : `/watch?v=${v.id}${list ? `&list=${list}` : ''}`);
 const channelHref = (id?: string) => (id ? `/channel/${id}` : undefined);
@@ -59,6 +60,7 @@ export function VideoMenuButton({ v, extra }: { v: VideoItem; extra?: (close: ()
   const [saveOpen, setSaveOpen] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
+  const { block } = useChannelBlock();
   const close = () => setAnchor(null);
   return (
     <>
@@ -102,6 +104,17 @@ export function VideoMenuButton({ v, extra }: { v: VideoItem; extra?: (close: ()
           >
             <Icon name="share" /> Link kopieren
           </button>
+          {v.channelId && (
+            <button
+              onClick={async () => {
+                close();
+                await block(v.channelId!, v.channelName);
+                toast(`${v.channelName ?? 'Kanal'} wird nicht mehr empfohlen`);
+              }}
+            >
+              <Icon name="close" /> Kanal nicht empfehlen
+            </button>
+          )}
           {extra?.(close)}
         </Menu>
       )}

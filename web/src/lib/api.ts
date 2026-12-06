@@ -115,6 +115,9 @@ export interface ChannelDetails {
   videoCountText?: string;
   description?: string;
   subscribed: boolean;
+  blocked: boolean;
+  /** tabs the channel actually has */
+  available?: string[];
 }
 
 export interface Subscription { id: string; name: string; avatar?: string; handle?: string; subscriberText?: string; latestAt?: string; lastError?: string }

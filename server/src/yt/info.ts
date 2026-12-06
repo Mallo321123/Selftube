@@ -217,6 +217,8 @@ export interface ChannelDetails {
   videoCountText?: string;
   description?: string;
   tabs: string[];
+  /** Tabs this channel actually has (e.g. no "streams" if it never went live). */
+  available: ChannelTab[];
 }
 
 const channelCache = new TtlCache<{ details: ChannelDetails; ch: any }>(300, 30 * 60_000);
@@ -228,6 +230,24 @@ export async function resolveChannelId(idOrHandle: string): Promise<string> {
   const id = ep?.payload?.browseId;
   if (!id) throw Object.assign(new Error('Kanal nicht gefunden'), { statusCode: 404 });
   return id;
+}
+
+export type ChannelTab = 'videos' | 'shorts' | 'streams' | 'playlists';
+
+function availableTabs(ch: any): ChannelTab[] {
+  const has = (k: string) => {
+    try {
+      return !!ch[k];
+    } catch {
+      return false;
+    }
+  };
+  const out: ChannelTab[] = [];
+  if (has('has_videos')) out.push('videos');
+  if (has('has_shorts')) out.push('shorts');
+  if (has('has_live_streams')) out.push('streams');
+  if (has('has_playlists')) out.push('playlists');
+  return out;
 }
 
 async function loadChannel(id: string) {
@@ -250,6 +270,7 @@ async function loadChannel(id: string) {
       videoCountText: parts.find((p) => /video/i.test(p)),
       description: md.description,
       tabs: (ch.tabs ?? []).map((t: string) => t.toLowerCase()),
+      available: availableTabs(ch),
     };
     return { details, ch };
   });
@@ -259,10 +280,11 @@ export async function getChannel(id: string): Promise<ChannelDetails> {
   return (await loadChannel(id)).details;
 }
 
-export type ChannelTab = 'videos' | 'shorts' | 'streams' | 'playlists';
 
 export async function getChannelTab(id: string, tab: ChannelTab): Promise<Paged<FeedItem>> {
-  const { ch } = await loadChannel(id);
+  const { ch, details } = await loadChannel(id);
+  // A channel that never streamed (or has no shorts) simply has no such tab.
+  if (!details.available.includes(tab)) return { items: [] };
   let page: any;
   if (tab === 'videos') page = await ch.getVideos();
   else if (tab === 'shorts') page = await ch.getShorts();
@@ -272,7 +294,7 @@ export async function getChannelTab(id: string, tab: ChannelTab): Promise<Paged<
   const items = normalizeList(raw ?? []).map((i) => {
     if (i.type !== 'video') return i;
     const v = i as VideoItem;
-    return { ...v, channelId: v.channelId ?? id, kind: tab === 'shorts' ? 'short' : tab === 'streams' && v.kind === 'video' ? 'live' : v.kind } as VideoItem;
+    return { ...v, channelId: v.channelId ?? id, channelName: details.name || v.channelName, kind: tab === 'shorts' ? 'short' : tab === 'streams' && v.kind === 'video' ? 'live' : v.kind } as VideoItem;
   });
   return { items, continuation: storeCont(page) };
 }

@@ -1,11 +1,45 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink, useParams, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Settings as S } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Icon, type IconName } from '../components/Icon';
-import { Switch, useDocumentTitle, useToast } from '../components/ui';
+import { Avatar, Switch, useDocumentTitle, useToast } from '../components/ui';
+import { useChannelBlock, type BlockedChannel } from '../lib/blocked';
 import { SB_COLORS, SB_LABELS } from '../components/Player';
+
+function BlockedChannels() {
+  const list = useQuery({ queryKey: ['blocked-channels'], queryFn: () => api<BlockedChannel[]>('/api/blocked-channels') });
+  const { unblock } = useChannelBlock();
+  const toast = useToast();
+  return (
+    <>
+      <h3 style={{ marginTop: 28 }}>Blockierte Kanäle</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Videos dieser Kanäle tauchen nicht mehr auf der Startseite, im Abo-Feed, bei Shorts, in der Suche und bei ähnlichen Videos auf. Blockieren kannst du über das
+        ⋮-Menü eines Videos oder auf der Kanalseite.
+      </p>
+      {list.data?.length === 0 && <p className="muted">Keine Kanäle blockiert.</p>}
+      {list.data?.map((c) => (
+        <div key={c.id} className="set-row">
+          <Link to={`/channel/${c.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <Avatar src={c.avatar} name={c.name} channelId={c.id} size={36} />
+            <span className="lbl">{c.name}</span>
+          </Link>
+          <button
+            className="pill"
+            onClick={async () => {
+              await unblock(c.id);
+              toast(`${c.name} wird wieder empfohlen`);
+            }}
+          >
+            Entfernen
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
 
 function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -134,6 +168,7 @@ function ContentSettings() {
       <Row label="Empfehlungen auf der Startseite" hint="Ähnliche Videos zu deinem Verlauf – berechnet auf deinem Server, ohne Google-Konto">
         <Switch on={c.relatedFromHistory} onChange={(v) => set('content', { relatedFromHistory: v })} />
       </Row>
+      <BlockedChannels />
       <h2 style={{ marginTop: 32 }}>Darstellung</h2>
       <Row label="Design">
         <select className="input" value={s.ui.theme} onChange={(e) => set('ui', { theme: e.target.value as any })}>

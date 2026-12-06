@@ -2,6 +2,7 @@ import { sql } from './db.js';
 import type { FeedItem, VideoItem, VideoKind } from './yt/normalize.js';
 import type { Settings } from './settings.js';
 import { queueAiCheck, titleLooksAi } from './yt/ai.js';
+import { TtlCache } from './util/cache.js';
 
 export interface VideoRow {
   id: string;
@@ -154,4 +155,43 @@ export async function rememberAvatars(items: FeedItem[]): Promise<void> {
     ON CONFLICT (id) DO UPDATE SET
       avatar_url = COALESCE(NULLIF(channels.avatar_url, ''), EXCLUDED.avatar_url),
       name = COALESCE(channels.name, EXCLUDED.name)`;
+}
+
+// ---------- channel blacklist ----------
+export interface Blocked {
+  ids: Set<string>;
+  /** lower-cased names, for list items that come without a channel ID */
+  names: Set<string>;
+}
+
+const blockedCache = new TtlCache<Blocked>(1000, 5 * 60_000);
+
+export function blockedChannels(userId: number): Promise<Blocked> {
+  return blockedCache.wrap(String(userId), async () => {
+    const rows = await sql<{ channel_id: string; name: string | null }[]>`
+      SELECT channel_id, name FROM blocked_channels WHERE user_id = ${userId}`;
+    return {
+      ids: new Set(rows.map((r) => r.channel_id)),
+      names: new Set(rows.map((r) => r.name?.trim().toLowerCase()).filter((n): n is string => !!n)),
+    };
+  });
+}
+
+export function invalidateBlocked(userId: number): void {
+  blockedCache.delete(String(userId));
+}
+
+export function isBlocked(b: Blocked, channelId?: string | null, channelName?: string | null): boolean {
+  if (channelId) return b.ids.has(channelId);
+  return !!channelName && b.names.has(channelName.trim().toLowerCase());
+}
+
+/** Removes videos and channel results of blacklisted channels from suggestions. */
+export function dropBlocked<T extends FeedItem>(b: Blocked, items: T[]): T[] {
+  if (b.ids.size === 0) return items;
+  return items.filter((i) => {
+    if (i.type === 'video') return !isBlocked(b, (i as VideoItem).channelId, (i as VideoItem).channelName);
+    if (i.type === 'channel') return !b.ids.has(i.id);
+    return true;
+  });
 }

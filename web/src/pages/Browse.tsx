@@ -6,6 +6,7 @@ import { useSettings } from '../lib/auth';
 import { FeedRow, GridSkeleton, PlaylistCard, ShortCard, VideoCard } from '../components/VideoCard';
 import { Avatar, ErrorBox, Sentinel, Spinner, useDocumentTitle, useToast } from '../components/ui';
 import { Icon } from '../components/Icon';
+import { useChannelBlock } from '../lib/blocked';
 
 // ---------- search ----------
 const TYPES: [string, string][] = [
@@ -155,6 +156,13 @@ export function Channel() {
   });
   const [sub, setSub] = useState<boolean | null>(null);
   const subscribed = sub ?? ch.data?.subscribed ?? false;
+  const { block, unblock } = useChannelBlock();
+  const toggleBlock = async () => {
+    if (!ch.data) return;
+    if (ch.data.blocked) await unblock(ch.data.id);
+    else await block(ch.data.id, ch.data.name);
+    toast(ch.data.blocked ? `${ch.data.name} wird wieder empfohlen` : `${ch.data.name} wird nicht mehr empfohlen`);
+  };
   const toggleSub = async () => {
     if (!ch.data) return;
     const next = !subscribed;
@@ -168,7 +176,7 @@ export function Channel() {
 
   if (ch.error) return <ErrorBox error={ch.error} retry={() => ch.refetch()} />;
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
-  const visibleTabs = TABS.filter(([k]) => (k === 'shorts' ? settings.content.showShorts : k === 'streams' ? settings.content.showLive : k === 'videos' ? settings.content.showVideos : true));
+  const visibleTabs = TABS.filter(([k]) => !ch.data?.available || ch.data.available.includes(k as any)).filter(([k]) => (k === 'shorts' ? settings.content.showShorts : k === 'streams' ? settings.content.showLive : k === 'videos' ? settings.content.showVideos : true));
 
   return (
     <div className="page" style={{ maxWidth: 1284, margin: '0 auto' }}>
@@ -186,6 +194,16 @@ export function Channel() {
           <button className={`pill ${subscribed ? '' : 'primary'}`} onClick={toggleSub} disabled={!ch.data}>
             {subscribed && <Icon name="bell" size={20} />}
             {subscribed ? 'Abonniert' : 'Abonnieren'}
+          </button>
+          <button
+            className="pill"
+            style={{ marginLeft: 8 }}
+            onClick={toggleBlock}
+            disabled={!ch.data}
+            title={ch.data?.blocked ? 'Videos dieses Kanals wieder vorschlagen' : 'Keine Videos dieses Kanals mehr in Startseite, Feed, Suche und Vorschlägen'}
+          >
+            <Icon name={ch.data?.blocked ? 'eye' : 'close'} size={20} />
+            {ch.data?.blocked ? 'Blockiert – aufheben' : 'Kanal nicht empfehlen'}
           </button>
         </div>
       </div>

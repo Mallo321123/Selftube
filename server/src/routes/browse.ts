@@ -2,17 +2,22 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser } from '../auth.js';
-import { attachProgress, filterAi, filterKinds, rememberAvatars } from '../library.js';
-import type { Settings } from '../settings.js';
+import { attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, rememberAvatars } from '../library.js';
+import type { AuthUser } from '../auth.js';
 import { ensureChannels, enrichChannel } from '../yt/feeds.js';
 import type { FeedItem } from '../yt/normalize.js';
 import { letterAvatarSvg } from '../util/thumbs.js';
 import { getChannel, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
 
-async function withProgress(userId: number, items: FeedItem[], filter?: Settings) {
+/**
+ * Progress + AI label. `ai` applies the user's AI filter, `blocked` the channel
+ * blacklist (only for suggestions/search – not on a channel's own page).
+ */
+async function withProgress(user: AuthUser, items: FeedItem[], f: { ai?: boolean; blocked?: boolean } = {}) {
   void rememberAvatars(items).catch(() => {});
-  const out = await attachProgress(userId, items);
-  return filter ? filterAi(filter, out) : out;
+  if (f.blocked) items = dropBlocked(await blockedChannels(user.id), items);
+  const out = await attachProgress(user.id, items);
+  return f.ai ? filterAi(user.settings, out) : out;
 }
 
 // On-demand avatar lookup for channels we only know by ID (history, playlists).
@@ -74,7 +79,7 @@ export async function browseRoutes(app: FastifyInstance) {
     if (q.date) filters.upload_date = q.date;
     if (q.duration) filters.duration = q.duration;
     const res = await search(q.q, filters);
-    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items), user.settings) };
+    return { ...res, items: await withProgress(user, filterKinds(user.settings, res.items), { ai: true, blocked: true }) };
   });
 
   app.get('/api/search/suggestions', async (req) => {
@@ -89,7 +94,7 @@ export async function browseRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const { t, kind } = z.object({ t: z.string(), kind: z.enum(['search', 'videos', 'playlists', 'playlist']) }).parse(req.query);
     const res = await nextPage(t, pickers[kind]);
-    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items), user.settings) };
+    return { ...res, items: await withProgress(user, filterKinds(user.settings, res.items), { ai: kind !== 'playlist', blocked: kind === 'search' }) };
   });
 
   app.get('/api/channels/:id/avatar', async (req, reply) => {
@@ -109,7 +114,7 @@ export async function browseRoutes(app: FastifyInstance) {
     const id = await resolveChannelId(String((req.params as any).id));
     const details = await getChannel(id);
     const sub = await sql`SELECT 1 FROM subscriptions WHERE user_id = ${user.id} AND channel_id = ${id}`;
-    return { ...details, subscribed: sub.length > 0 };
+    return { ...details, subscribed: sub.length > 0, blocked: (await blockedChannels(user.id)).ids.has(id) };
   });
 
   app.get('/api/channels/:id/:tab', async (req) => {
@@ -117,13 +122,13 @@ export async function browseRoutes(app: FastifyInstance) {
     const { id, tab } = z.object({ id: z.string(), tab: z.enum(['videos', 'shorts', 'streams', 'playlists']) }).parse(req.params);
     const channelId = await resolveChannelId(id);
     const res = await getChannelTab(channelId, tab as ChannelTab);
-    return { ...res, items: await withProgress(user.id, res.items, user.settings) };
+    return { ...res, items: await withProgress(user, res.items, { ai: true }) };
   });
 
   app.get('/api/yt-playlists/:id', async (req) => {
     const user = requireUser(req);
     const { id } = z.object({ id: z.string().regex(/^[\w-]{10,64}$/) }).parse(req.params);
     const p = await getYtPlaylist(id);
-    return { ...p, items: await withProgress(user.id, p.items) };
+    return { ...p, items: await withProgress(user, p.items) };
   });
 }

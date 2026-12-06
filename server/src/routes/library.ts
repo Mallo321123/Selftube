@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser, type AuthUser } from '../auth.js';
 import { settingsSchema } from '../settings.js';
-import { allowedKinds, attachProgress, filterAi, filterKinds, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
+import { allowedKinds, attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, invalidateBlocked, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
 import { ensureChannels, refreshChannel, enrichChannel } from '../yt/feeds.js';
 import { getVideoDetails } from '../yt/info.js';
 import { TtlCache } from '../util/cache.js';
@@ -35,6 +35,7 @@ async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: st
       ${opts.channelId ? sql`AND v.channel_id = ${opts.channelId}` : sql``}
       ${opts.hideWatched ? sql`AND (h.video_id IS NULL OR (h.position_s >= 1 AND h.position_s < COALESCE(h.duration_s, v.duration_s, 1e9) * 0.9))` : sql``}
       ${opts.hideAi ? sql`AND v.ai IS NOT TRUE` : sql``}
+      AND NOT EXISTS (SELECT 1 FROM blocked_channels b WHERE b.user_id = ${user.id} AND b.channel_id = v.channel_id)
     ORDER BY v.published_at DESC
     LIMIT ${opts.limit}`;
   return rows.map(rowToItem);
@@ -104,7 +105,8 @@ export async function libraryRoutes(app: FastifyInstance) {
     ]);
     const subs = dropAi(s.content.hideAi, subsRaw);
     const shorts = dropAi(s.content.hideAi, shortsRaw);
-    const recItems = filterAi(s, await attachProgress(user.id, filterKinds(s, recs))).filter((i) => !isWatched(i));
+    const blocked = await blockedChannels(user.id);
+    const recItems = filterAi(s, await attachProgress(user.id, dropBlocked(blocked, filterKinds(s, recs)))).filter((i) => !isWatched(i));
     void rememberAvatars(recItems).catch(() => {});
     // interleave: 2 subscription videos, 1 recommendation
     const items: VideoItem[] = [];
@@ -119,6 +121,34 @@ export async function libraryRoutes(app: FastifyInstance) {
       }
     }
     return { items, shorts };
+  });
+
+  // ---------- channel blacklist ----------
+  app.get('/api/blocked-channels', async (req) => {
+    const user = requireUser(req);
+    return sql`
+      SELECT b.channel_id AS id, COALESCE(c.name, b.name, b.channel_id) AS name, c.avatar_url AS avatar, b.created_at AS "createdAt"
+      FROM blocked_channels b LEFT JOIN channels c ON c.id = b.channel_id
+      WHERE b.user_id = ${user.id}
+      ORDER BY lower(COALESCE(c.name, b.name, b.channel_id))`;
+  });
+
+  app.post('/api/blocked-channels', async (req) => {
+    const user = requireUser(req);
+    const b = z.object({ channelId: CHANNEL_ID, name: z.string().max(200).optional() }).parse(req.body);
+    await sql`
+      INSERT INTO blocked_channels (user_id, channel_id, name) VALUES (${user.id}, ${b.channelId}, ${b.name ?? null})
+      ON CONFLICT (user_id, channel_id) DO UPDATE SET name = COALESCE(EXCLUDED.name, blocked_channels.name)`;
+    invalidateBlocked(user.id);
+    return { ok: true };
+  });
+
+  app.delete('/api/blocked-channels/:id', async (req) => {
+    const user = requireUser(req);
+    const id = CHANNEL_ID.parse((req.params as any).id);
+    await sql`DELETE FROM blocked_channels WHERE user_id = ${user.id} AND channel_id = ${id}`;
+    invalidateBlocked(user.id);
+    return { ok: true };
   });
 
   // ---------- subscriptions ----------
