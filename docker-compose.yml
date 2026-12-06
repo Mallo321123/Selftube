@@ -3,6 +3,11 @@ services:
     build: .
     image: selftube:latest
     restart: unless-stopped
+    # Hardening: no privilege escalation, no Linux capabilities needed
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       - "${PORT:-3000}:3000"
     environment:
@@ -16,6 +21,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       FEED_REFRESH_MINUTES: ${FEED_REFRESH_MINUTES:-30}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      API_RATE_LIMIT: ${API_RATE_LIMIT:-120}
       # VPN (optional, see the "vpn" profile below)
       VPN_CONTROL_URL: ${VPN_CONTROL_URL:-}
       VPN_CONTROL_API_KEY: ${VPN_CONTROL_API_KEY:-}

@@ -9,13 +9,29 @@ function int(v: string | undefined, d: number): number {
 
 const publicUrl = (env.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 
-if (!env.APP_SECRET && env.NODE_ENV === 'production') {
-  console.warn('[config] APP_SECRET is not set – sessions and Google tokens will not survive restarts.');
+if (env.NODE_ENV === 'production' && (!env.APP_SECRET || env.APP_SECRET.length < 16 || /change-me/.test(env.APP_SECRET))) {
+  console.error('[config] APP_SECRET must be set to a random value of at least 16 characters (openssl rand -hex 32).');
+  process.exit(1);
+}
+
+/**
+ * Which proxies may set X-Forwarded-For. Default: private networks only, so a
+ * client talking to the port directly can't fake its IP to dodge rate limits.
+ * Accepts "true"/"false" or a comma list of IPs/CIDRs/keywords (loopback, linklocal, uniquelocal).
+ */
+function trustProxy(v: string | undefined): boolean | string {
+  if (!v) return 'loopback,linklocal,uniquelocal';
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return v;
 }
 
 export const config = {
   port: int(env.PORT, 3000),
   host: env.HOST ?? '0.0.0.0',
+  trustProxy: trustProxy(env.TRUST_PROXY),
+  /** Requests per minute and user for endpoints that query YouTube. */
+  apiRateLimit: int(env.API_RATE_LIMIT, 120),
   databaseUrl: env.DATABASE_URL ?? 'postgres://selftube:selftube@localhost:5432/selftube',
   appSecret: env.APP_SECRET ?? randomBytes(32).toString('hex'),
   publicUrl,

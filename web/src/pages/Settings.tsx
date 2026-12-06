@@ -190,6 +190,67 @@ function SponsorSettings() {
   );
 }
 
+interface SessionRow { id: string; user_agent: string | null; created_at: string; last_seen: string; current: boolean }
+
+function describeUa(ua: string | null): string {
+  if (!ua) return 'Unbekanntes Gerät';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl|wget|python|node/i.test(ua) ? 'Skript' : 'Browser';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${browser} auf ${os}` : browser;
+}
+
+function SessionsBox() {
+  const toast = useToast();
+  const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<SessionRow[]>('/api/auth/sessions') });
+  const others = (sessions.data ?? []).filter((s) => !s.current).length;
+  return (
+    <div className="card-box">
+      <h3 style={{ marginTop: 0 }}>Angemeldete Geräte</h3>
+      <p className="muted">Wenn du ein Gerät nicht erkennst, melde es ab und ändere dein Passwort.</p>
+      <table className="tbl">
+        <tbody>
+          {sessions.data?.map((s) => (
+            <tr key={s.id}>
+              <td>
+                {describeUa(s.user_agent)}
+                {s.current && <span className="muted"> · dieses Gerät</span>}
+              </td>
+              <td className="muted">zuletzt aktiv {new Date(s.last_seen).toLocaleString('de-DE')}</td>
+              <td style={{ textAlign: 'right' }}>
+                {!s.current && (
+                  <button
+                    className="pill sm"
+                    onClick={async () => {
+                      await api(`/api/auth/sessions/${s.id}`, { method: 'DELETE' });
+                      void sessions.refetch();
+                      toast('Gerät abgemeldet');
+                    }}
+                  >
+                    Abmelden
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {others > 0 && (
+        <button
+          className="pill danger"
+          style={{ marginTop: 12 }}
+          onClick={async () => {
+            const r = await api<{ count: number }>('/api/auth/sessions', { method: 'DELETE' });
+            void sessions.refetch();
+            toast(`${r.count} Gerät(e) abgemeldet`);
+          }}
+        >
+          Alle anderen Geräte abmelden
+        </button>
+      )}
+    </div>
+  );
+}
+
 function AccountSettings() {
   const { user, status } = useAuth();
   const toast = useToast();
@@ -268,6 +329,7 @@ function AccountSettings() {
           </button>
         </form>
       </div>
+      <SessionsBox />
     </>
   );
 }

@@ -84,6 +84,24 @@ Zwischen zwei automatischen Wechseln liegen mindestens `VPN_ROTATE_COOLDOWN_MINU
 
 Hinweis: VPN-IPs teilen sich viele Nutzer und werden von YouTube teils genauso geprüft wie Rechenzentrums-IPs. Wie gut das funktioniert, hängt vom Anbieter ab.
 
+### Sicherheit
+
+- **Brute-Force-Schutz beim Login**, dreistufig:
+  - pro IP und Benutzername: 5 Fehlversuche → 1 Minute Sperre, jede weitere Sperre doppelt so lang, maximal 1 Stunde
+  - pro IP über alle Benutzernamen (gegen das Durchprobieren geleakter Zugangsdaten): 20 Fehlversuche in 15 Minuten → 15 Minuten, maximal 4 Stunden
+  - pro Konto über alle IPs (gegen verteiltes Raten): 10 Fehlversuche in 15 Minuten → 5 Minuten, maximal 1 Stunde
+
+  Unbekannte und bekannte Benutzernamen antworten gleich schnell und mit derselben Meldung. Registrierungen sind auf 5 pro Stunde und IP begrenzt, die Passwortänderung hat eine eigene Sperre.
+- **Vertrauenswürdige Proxys:** `X-Forwarded-For` wird nur von privaten Netzen akzeptiert (`TRUST_PROXY`). Wer den Port direkt erreicht, kann seine IP also nicht fälschen und so die Sperren umgehen.
+- **Sessions:** argon2id-Passwörter, zufällige Session-Tokens (nur der Hash liegt in der Datenbank), `httpOnly`- und `SameSite=Lax`-Cookies, hinter HTTPS mit `Secure`. Unter *Einstellungen → Konto → Angemeldete Geräte* lassen sich einzelne oder alle anderen Geräte abmelden. Eine Passwortänderung meldet alle anderen Geräte ab.
+- **CSRF:** Schreibende API-Aufrufe brauchen einen eigenen Header, den fremde Seiten nicht setzen können.
+- **Security-Header:** strikte Content-Security-Policy (keine Inline-Skripte, keine fremden Quellen), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`.
+- **API-Ratenlimit:** Endpunkte, die YouTube abfragen, erlauben pro Benutzer `API_RATE_LIMIT` Anfragen pro Minute (Standard 120). Das schützt die IP-Reputation deines Servers, falls ein Konto missbraucht wird.
+- **Security-Log:** Logins, Fehlversuche, Sperren, Admin-Aktionen und Ratenlimits erscheinen als JSON-Zeilen mit `"security":true` und `"event":"…"` im Container-Log. Wazuh, Loki oder fail2ban können darauf filtern, z. B. auf `auth.login_failed` oder `auth.login_blocked`.
+- **Container:** läuft als unprivilegierter Benutzer, ohne Linux-Capabilities, mit `no-new-privileges`. Ohne gesetztes `APP_SECRET` (mindestens 16 Zeichen) startet er gar nicht erst.
+
+Die Sperrzähler liegen im Speicher. Nach einem Neustart beginnen sie von vorn. Für eine einzelne Instanz ist das ausreichend.
+
 ### Performance
 
 - Feeds, Verlauf und Playlists sind reine SQL-Abfragen mit passenden Indizes.
@@ -104,6 +122,8 @@ Hinweis: VPN-IPs teilen sich viele Nutzer und werden von YouTube teils genauso g
 | `YT_PROXY` | – | HTTP(S)-Proxy für den gesamten YouTube-Verkehr |
 | `YTDLP_ENABLED` | `true` | yt-dlp als Fallback |
 | `FEED_REFRESH_MINUTES` | `30` | Abfrageintervall der Abo-Feeds |
+| `TRUST_PROXY` | `loopback,linklocal,uniquelocal` | Proxys, deren `X-Forwarded-For` geglaubt wird |
+| `API_RATE_LIMIT` | `120` | YouTube-Anfragen pro Minute und Benutzer |
 | `SPONSORBLOCK_API` | `https://sponsor.ajay.app` | Eigene SponsorBlock-Instanz möglich |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
 | `VPN_CONTROL_URL` / `VPN_CONTROL_API_KEY` | – | gluetun-Steuerserver für automatischen Serverwechsel |

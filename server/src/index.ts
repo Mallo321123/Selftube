@@ -16,11 +16,13 @@ import { libraryRoutes } from './routes/library.js';
 import { importRoutes } from './routes/imports.js';
 import { googleRoutes } from './routes/google.js';
 import { startScheduler } from './yt/feeds.js';
+import { RateLimiter } from './security/limiter.js';
+import { securityEvent } from './security/log.js';
 import { startYtdlpUpdater } from './yt/streams.js';
 
 const app = Fastify({
   logger: { level: config.logLevel },
-  trustProxy: true,
+  trustProxy: config.trustProxy,
   bodyLimit: 2 * 1024 * 1024,
 });
 
@@ -35,7 +37,47 @@ app.addHook('onRequest', async (req, reply) => {
     return reply.code(403).send({ error: 'CSRF check failed' });
   }
   if (req.url.startsWith('/api/') || req.url.startsWith('/vp/') || req.url.startsWith('/img/')) await loadUser(req);
+  // Per-user limit for endpoints that hit YouTube: protects the server IP's
+  // reputation if an account is compromised or a script goes wild.
+  if (req.user && YT_API.test(req.url) && !req.url.includes('/avatar')) {
+    const r = apiLimiter.take(String(req.user.id));
+    if (r.blocked) {
+      securityEvent(req, 'api.rate_limited', { username: req.user.username, url: req.url.slice(0, 100) });
+      return reply.code(429).header('retry-after', String(r.retryAfterS)).send({ error: 'Zu viele Anfragen – bitte kurz warten' });
+    }
+  }
 });
+
+// Security headers for every response; the CSP only matters for the HTML page.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+app.addHook('onSend', async (req, reply, payload) => {
+  reply.header('x-content-type-options', 'nosniff');
+  reply.header('referrer-policy', 'no-referrer');
+  reply.header('x-frame-options', 'DENY');
+  reply.header('cross-origin-opener-policy', 'same-origin');
+  reply.header('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+  if (String(reply.getHeader('content-type') ?? '').startsWith('text/html')) reply.header('content-security-policy', CSP);
+  if (req.url.startsWith('/api/')) reply.header('cache-control', reply.getHeader('cache-control') ?? 'no-store');
+  return payload;
+});
+
+const YT_API = /^\/api\/(search|videos\/|channels\/|yt-playlists\/|more|comments\/)/;
+const apiLimiter = new RateLimiter(config.apiRateLimit, config.apiRateLimit / 60);
+setInterval(() => apiLimiter.cleanup(), 3600_000).unref();
 
 app.setErrorHandler((err: any, req, reply) => {
   if (err instanceof ZodError) {
@@ -80,6 +122,8 @@ if (staticDir && existsSync(staticDir)) {
 
 await migrate((m) => app.log.info(m));
 const timer = startScheduler((m) => app.log.info(m));
+// Expired sessions are useless – remove them hourly.
+setInterval(() => void sql`DELETE FROM sessions WHERE expires_at < now()`.catch(() => {}), 3600_000).unref();
 startYtdlpUpdater((m) => app.log.info(m));
 
 const shutdown = async () => {
