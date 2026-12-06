@@ -7,6 +7,7 @@ import type { AuthUser } from '../auth.js';
 import { ensureChannels, enrichChannel } from '../yt/feeds.js';
 import type { FeedItem } from '../yt/normalize.js';
 import { letterAvatarSvg } from '../util/thumbs.js';
+import { applyDeArrow } from '../yt/community.js';
 import { getChannel, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
 
 /**
@@ -17,7 +18,7 @@ async function withProgress(user: AuthUser, items: FeedItem[], f: { ai?: boolean
   void rememberAvatars(items).catch(() => {});
   if (f.blocked) items = dropBlocked(await blockedChannels(user.id), items);
   const out = await attachProgress(user.id, items);
-  return f.ai ? filterAi(user.settings, out) : out;
+  return applyDeArrow(user.settings, f.ai ? filterAi(user.settings, out) : out);
 }
 
 // On-demand avatar lookup for channels we only know by ID (history, playlists).

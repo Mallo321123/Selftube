@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { letterAvatarSvg, parseThumb, thumbFallbacks, thumbUrl } from './thumbs.js';
+import { letterAvatarSvg, nearestAutoFrame, parseThumb, thumbFallbacks, thumbUrl } from './thumbs.js';
 
 describe('parseThumb', () => {
   it('accepts plain video thumbnails', () => {
@@ -39,5 +39,15 @@ describe('letterAvatarSvg', () => {
     expect(letterAvatarSvg('@linus')).toContain('>L</text>');
     expect(letterAvatarSvg('<script>')).toContain('>&lt;</text>');
     expect(letterAvatarSvg(null)).toContain('>?</text>');
+  });
+});
+
+describe('nearestAutoFrame', () => {
+  it('maps the time to hq1/hq2/hq3', () => {
+    expect(nearestAutoFrame(10, 100)).toBe('hq1');
+    expect(nearestAutoFrame(50, 100)).toBe('hq2');
+    expect(nearestAutoFrame(90, 100)).toBe('hq3');
+    expect(nearestAutoFrame(90, undefined)).toBe('hq2');
+    expect(parseThumb('i.ytimg.com', '/vi/dQw4w9WgXcQ/hq3.jpg')?.name).toBe('hq3');
   });
 });

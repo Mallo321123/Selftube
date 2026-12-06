@@ -58,8 +58,9 @@ function ShortPlayer({ v, active, muted, setMuted }: { v: VideoItem; active: boo
     const onTime = () => {
       if (el.duration) setProgress(el.currentTime / el.duration);
       if (settings.ui.history && Date.now() - lastSave > 5000 && el.currentTime > 1) {
+        const watched = lastSave ? Math.min(6, Math.round((Date.now() - lastSave) / 1000)) : 5;
         lastSave = Date.now();
-        void api(`/api/history/${v.id}`, { method: 'POST', keepalive: true, body: { position: el.currentTime, duration: el.duration || undefined, title: v.title, channelId: v.channelId, channelName: v.channelName, kind: 'short' } }).catch(() => {});
+        void api(`/api/history/${v.id}`, { method: 'POST', keepalive: true, body: { watched, position: el.currentTime, duration: el.duration || undefined, title: v.title, channelId: v.channelId, channelName: v.channelName, kind: 'short' } }).catch(() => {});
       }
     };
     el.addEventListener('timeupdate', onTime);

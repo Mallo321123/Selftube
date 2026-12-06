@@ -160,7 +160,10 @@ export async function refreshChannel(channelId: string): Promise<number> {
 /** Ensures channel rows exist (e.g. before subscribing). */
 export async function ensureChannels(rows: { id: string; name?: string | null }[]): Promise<void> {
   if (rows.length === 0) return;
-  const data = rows.map((r) => ({ id: r.id, name: r.name ?? null }));
+  // one row per ID – Postgres rejects duplicate keys within a single upsert
+  const byId = new Map<string, { id: string; name: string | null }>();
+  for (const r of rows) byId.set(r.id, { id: r.id, name: r.name ?? byId.get(r.id)?.name ?? null });
+  const data = [...byId.values()];
   await sql`
     INSERT INTO channels ${sql(data, 'id', 'name')}
     ON CONFLICT (id) DO UPDATE SET name = COALESCE(channels.name, EXCLUDED.name)`;

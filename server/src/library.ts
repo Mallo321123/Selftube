@@ -51,7 +51,13 @@ export interface VideoMeta {
 
 /** Stores what we know about a video without overwriting better data. */
 export async function rememberVideos(metas: VideoMeta[], needsMetaIfUnknown = false): Promise<void> {
-  const rows = metas
+  // merge duplicates – Postgres rejects the same key twice within one upsert
+  const merged = new Map<string, VideoMeta>();
+  for (const m of metas) {
+    const cur = merged.get(m.id);
+    merged.set(m.id, cur ? { ...m, ...Object.fromEntries(Object.entries(cur).filter(([, v]) => v != null && v !== '')) } : m);
+  }
+  const rows = [...merged.values()]
     .filter((m) => /^[\w-]{11}$/.test(m.id))
     .map((m) => ({
       id: m.id,

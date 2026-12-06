@@ -7,6 +7,7 @@ import { allowedKinds, attachProgress, blockedChannels, dropBlocked, filterAi, f
 import { ensureChannels, refreshChannel, enrichChannel } from '../yt/feeds.js';
 import { getVideoDetails } from '../yt/info.js';
 import { TtlCache } from '../util/cache.js';
+import { applyDeArrow } from '../yt/community.js';
 import type { VideoItem, VideoKind } from '../yt/normalize.js';
 
 const VIDEO_ID = z.string().regex(/^[\w-]{11}$/);
@@ -91,7 +92,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     let kinds = allowedKinds(user.settings);
     if (q.kind !== 'all') kinds = kinds.filter((k) => k === q.kind || (q.kind === 'live' && k === 'upcoming'));
     const items = await feedQuery(user, { kinds, before: q.before, limit: q.limit, hideWatched: user.settings.content.hideWatched, hideAi: user.settings.content.hideAi });
-    return { items: dropAi(user.settings.content.hideAi, items), next: items.length === q.limit ? items[items.length - 1].publishedAt : null };
+    return { items: await applyDeArrow(user.settings, dropAi(user.settings.content.hideAi, items)), next: items.length === q.limit ? items[items.length - 1].publishedAt : null };
   });
 
   app.get('/api/home', async (req) => {
@@ -120,7 +121,7 @@ export async function libraryRoutes(app: FastifyInstance) {
         if (!seen.has(r.id)) (seen.add(r.id), items.push(r));
       }
     }
-    return { items, shorts };
+    return { items: await applyDeArrow(s, items), shorts: await applyDeArrow(s, shorts) };
   });
 
   // ---------- channel blacklist ----------
@@ -195,7 +196,7 @@ export async function libraryRoutes(app: FastifyInstance) {
         ${q.q ? sql`AND (v.title ILIKE ${'%' + q.q + '%'} OR v.channel_name ILIKE ${'%' + q.q + '%'})` : sql``}
       ORDER BY h.last_watched_at DESC
       LIMIT ${q.limit}`;
-    const items = rows.map((r) => ({ ...rowToItem(r), watchedAt: new Date(r.last_watched_at).toISOString(), watchCount: r.watch_count }));
+    const items = await applyDeArrow(user.settings, rows.map((r) => ({ ...rowToItem(r), watchedAt: new Date(r.last_watched_at).toISOString(), watchCount: r.watch_count })));
     return { items, next: items.length === q.limit ? items[items.length - 1].watchedAt : null };
   });
 
@@ -212,8 +213,23 @@ export async function libraryRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     if (!user.settings.ui.history) return { ok: true, skipped: true };
     const id = VIDEO_ID.parse((req.params as any).id);
-    const body = videoMeta.extend({ position: z.number().nonnegative(), duration: z.number().nonnegative().optional() }).parse(req.body);
+    const body = videoMeta
+      .extend({
+        position: z.number().nonnegative(),
+        duration: z.number().nonnegative().optional(),
+        // seconds actually played / skipped by SponsorBlock since the last report
+        watched: z.number().int().min(0).max(600).optional(),
+        skipped: z.number().int().min(0).max(4 * 3600).optional(),
+      })
+      .parse(req.body);
     await rememberVideos([{ id, ...body }]);
+    if (body.watched || body.skipped) {
+      await sql`
+        INSERT INTO watch_time (user_id, video_id, seconds, sb_skipped) VALUES (${user.id}, ${id}, ${body.watched ?? 0}, ${body.skipped ?? 0})
+        ON CONFLICT (user_id, day, video_id) DO UPDATE SET
+          seconds = watch_time.seconds + EXCLUDED.seconds,
+          sb_skipped = watch_time.sb_skipped + EXCLUDED.sb_skipped`;
+    }
     await sql`
       INSERT INTO watch_history (user_id, video_id, position_s, duration_s, last_watched_at)
       VALUES (${user.id}, ${id}, ${body.position}, ${body.duration ?? null}, now())
@@ -235,6 +251,7 @@ export async function libraryRoutes(app: FastifyInstance) {
   app.delete('/api/history', async (req) => {
     const user = requireUser(req);
     await sql`DELETE FROM watch_history WHERE user_id = ${user.id}`;
+    await sql`DELETE FROM watch_time WHERE user_id = ${user.id}`;
     recCache.delete(String(user.id));
     return { ok: true };
   });
@@ -301,7 +318,7 @@ export async function libraryRoutes(app: FastifyInstance) {
       LEFT JOIN watch_history h ON h.user_id = ${user.id} AND h.video_id = i.video_id
       WHERE i.playlist_id = ${pid}
       ORDER BY i.position`;
-    return { ...p, items: rows.map(rowToItem) };
+    return { ...p, items: await applyDeArrow(user.settings, rows.map(rowToItem)) };
   });
 
   app.patch('/api/playlists/:id', async (req) => {

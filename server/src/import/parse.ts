@@ -2,8 +2,26 @@
 // are localized, so files are classified by name hints *and* content.
 
 export interface SubEntry { channelId: string; name?: string }
-export interface HistoryEntry { videoId: string; title?: string; channelId?: string; channelName?: string; time: string }
-export interface PlaylistEntry { name: string; special?: 'watch_later' | 'liked'; items: { videoId: string; addedAt?: string }[] }
+export interface HistoryEntry {
+  videoId: string;
+  title?: string;
+  channelId?: string;
+  channelName?: string;
+  time: string;
+  /** the source has no timestamps (Invidious): never overwrite existing entries */
+  timeUnknown?: boolean;
+  count?: number;
+  /** resume position in seconds (other apps); Takeout has none */
+  position?: number;
+  duration?: number;
+}
+export interface PlaylistEntry {
+  name: string;
+  special?: 'watch_later' | 'liked';
+  items: { videoId: string; addedAt?: string; title?: string; channelId?: string; channelName?: string }[];
+  /** where it came from – playlists are matched by source + name on re-import */
+  source?: string;
+}
 
 export type Classified =
   | { kind: 'subscriptions'; data: SubEntry[] }

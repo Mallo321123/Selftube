@@ -2,7 +2,7 @@
 // how to fall back when a thumbnail size doesn't exist, and letter avatars.
 
 const THUMB_HOST = /^i\d?\.ytimg\.com$/;
-const THUMB_NAMES = ['default', 'mqdefault', 'hqdefault', 'sddefault', 'maxresdefault', 'oardefault', 'hq720', 'frame0'] as const;
+const THUMB_NAMES = ['default', 'mqdefault', 'hqdefault', 'sddefault', 'maxresdefault', 'oardefault', 'hq720', 'frame0', 'hq1', 'hq2', 'hq3'] as const;
 const THUMB_PATH = new RegExp(`^/vi/([\\w-]{11})/(${THUMB_NAMES.join('|')})\\.jpg$`);
 // YouTube's own signed thumbnail URLs carry sqp/rs parameters – nothing else is allowed.
 const ALLOWED_QUERY = new Set(['sqp', 'rs', 'v', 'usqp', 'days_since_epoch']);
@@ -43,6 +43,9 @@ export function thumbFallbacks(name: string): string[] {
     case 'hq720':
     case 'oardefault':
     case 'frame0':
+    case 'hq1':
+    case 'hq2':
+    case 'hq3':
       return [name, 'hqdefault', 'mqdefault'];
     case 'hqdefault':
       return ['hqdefault', 'mqdefault'];
@@ -65,4 +68,11 @@ export function letterAvatarSvg(name: string | null | undefined): string {
   const color = COLORS[[...clean].reduce((a, c) => a + c.codePointAt(0)!, 0) % COLORS.length];
   const esc = letter.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88" width="88" height="88"><circle cx="44" cy="44" r="44" fill="${color}"/><text x="44" y="44" dy=".35em" text-anchor="middle" font-family="Roboto,Arial,sans-serif" font-size="40" font-weight="500" fill="#fff">${esc}</text></svg>`;
+}
+
+/** YouTube's automatic frames hq1/hq2/hq3 sit at roughly 25/50/75 % of the video. */
+export function nearestAutoFrame(time: number, duration: number | undefined): 'hq1' | 'hq2' | 'hq3' {
+  if (!duration || duration <= 0) return 'hq2';
+  const f = time / duration;
+  return f < 0.375 ? 'hq1' : f < 0.625 ? 'hq2' : 'hq3';
 }

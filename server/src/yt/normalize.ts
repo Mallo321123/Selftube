@@ -21,6 +21,8 @@ export interface VideoItem {
   progress?: { pos: number; dur: number | null };
   /** 'label' = YouTube's "Made with AI" disclosure, 'title' = the title says so. */
   ai?: 'label' | 'title';
+  /** set when DeArrow replaced the title */
+  originalTitle?: string;
 }
 
 export interface ChannelItem {

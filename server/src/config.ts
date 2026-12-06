@@ -57,6 +57,8 @@ export const config = {
   ytdlpUpdateCmd: env.YTDLP_UPDATE_CMD || undefined,
 
   sponsorblockApi: (env.SPONSORBLOCK_API ?? 'https://sponsor.ajay.app').replace(/\/$/, ''),
+  dearrowThumbApi: (env.DEARROW_THUMB_API ?? 'https://dearrow-thumb.ajay.app').replace(/\/$/, ''),
+  rydApi: (env.RYD_API ?? 'https://returnyoutubedislikeapi.com').replace(/\/$/, ''),
 
   /** Optional gluetun control server for automatic VPN server rotation. */
   vpn: {

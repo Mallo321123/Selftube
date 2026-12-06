@@ -19,6 +19,7 @@ import { startScheduler } from './yt/feeds.js';
 import { RateLimiter } from './security/limiter.js';
 import { securityEvent } from './security/log.js';
 import { startYtdlpUpdater } from './yt/streams.js';
+import { dataRoutes } from './routes/data.js';
 
 const app = Fastify({
   logger: { level: config.logLevel },
@@ -92,6 +93,7 @@ await app.register(authRoutes);
 await app.register(mediaRoutes);
 await app.register(browseRoutes);
 await app.register(libraryRoutes);
+await app.register(dataRoutes);
 await app.register(importRoutes);
 await app.register(googleRoutes);
 

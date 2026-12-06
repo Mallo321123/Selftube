@@ -66,8 +66,13 @@ interface Props {
 
 type MenuView = null | 'main' | 'quality' | 'speed' | 'captions' | 'audio';
 
+/** Seconds SponsorBlock skipped since the last progress report (for the statistics). */
+const sbSaved = { s: 0 };
+
 function useProgressSync(video: PlayerVideo, getEl: () => HTMLVideoElement | null, enabled: boolean) {
   const last = useRef(-1);
+  // real playback time (wall clock, without pauses/buffering) since the last report
+  const watched = useRef(0);
   const save = useCallback(
     (force = false) => {
       const el = getEl();
@@ -77,15 +82,23 @@ function useProgressSync(video: PlayerVideo, getEl: () => HTMLVideoElement | nul
       if (!force && Math.abs(pos - last.current) < 3) return;
       last.current = pos;
       const duration = Number.isFinite(el.duration) ? el.duration : video.durationS || undefined;
+      const w = Math.round(watched.current);
+      const sk = Math.round(sbSaved.s);
+      watched.current -= w;
+      sbSaved.s -= sk;
       void api(`/api/history/${video.id}`, {
         method: 'POST',
         keepalive: true,
-        body: { position: pos, duration, title: video.title, channelId: video.channelId, channelName: video.channelName, durationS: duration },
+        body: { position: pos, duration, title: video.title, channelId: video.channelId, channelName: video.channelName, durationS: duration, watched: w, skipped: sk },
       }).catch(() => {});
     },
     [video, getEl, enabled],
   );
   useEffect(() => {
+    const tick = window.setInterval(() => {
+      const el = getEl();
+      if (el && !el.paused && !el.seeking && el.readyState >= 3) watched.current += 1;
+    }, 1000);
     const t = window.setInterval(() => {
       const el = getEl();
       if (el && !el.paused) save();
@@ -94,6 +107,7 @@ function useProgressSync(video: PlayerVideo, getEl: () => HTMLVideoElement | nul
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', onHide);
     return () => {
+      clearInterval(tick);
       clearInterval(t);
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', onHide);
@@ -308,6 +322,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         if (now >= s.start && now < s.end - 0.5) {
           if (mode === 'auto' && !skippedOnce.current.has(s.uuid)) {
             skippedOnce.current.add(s.uuid);
+            sbSaved.s += Math.max(0, (s.end - now) / (el.playbackRate || 1));
             el.currentTime = s.end;
             setSbToast({ seg: s, from: now });
             window.setTimeout(() => setSbToast((x) => (x?.seg.uuid === s.uuid ? null : x)), 5000);
@@ -581,6 +596,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         <button
           className="p-skip"
           onClick={() => {
+            sbSaved.s += Math.max(0, skipPrompt.end - videoRef.current!.currentTime);
             videoRef.current!.currentTime = skipPrompt.end;
             setSkipPrompt(null);
           }}

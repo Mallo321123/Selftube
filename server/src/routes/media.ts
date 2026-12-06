@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { request } from 'undici';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import { parseThumb, thumbFallbacks, thumbUrl, type ThumbRef } from '../util/thumbs.js';
+import { nearestAutoFrame, parseThumb, thumbFallbacks, thumbUrl, type ThumbRef } from '../util/thumbs.js';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { config } from '../config.js';
@@ -13,6 +13,7 @@ import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { getComments, getReplies, getVideoDetails } from '../yt/info.js';
 import { storeAi } from '../yt/ai.js';
+import { applyDeArrow, getBranding, getVotes } from '../yt/community.js';
 import { attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, rememberAvatars, rememberVideos } from '../library.js';
 
 const VIDEO_ID = z.string().regex(/^[\w-]{11}$/);
@@ -104,7 +105,11 @@ export async function mediaRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
     const d = await getVideoDetails(id);
-    const related = filterAi(user.settings, await attachProgress(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r }))))));
+    const related = await applyDeArrow(
+      user.settings,
+      filterAi(user.settings, await attachProgress(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r })))))),
+    );
+    const branding = user.settings.extras.dearrowTitles ? await Promise.race([getBranding(id), new Promise<{ title?: string }>((r) => setTimeout(() => r({}), 1500))]) : {};
     void rememberAvatars(related).catch(() => {});
     const [hist] = await sql<{ position_s: number; duration_s: number | null }[]>`
       SELECT position_s, duration_s FROM watch_history WHERE user_id = ${user.id} AND video_id = ${id}`;
@@ -119,6 +124,7 @@ export async function mediaRoutes(app: FastifyInstance) {
       .catch(() => {});
     return {
       ...d,
+      ...(branding.title && branding.title !== d.title ? { title: branding.title, originalTitle: d.title } : {}),
       related,
       progress: hist ? { pos: hist.position_s, dur: hist.duration_s } : null,
       subscribed,
@@ -245,6 +251,37 @@ export async function mediaRoutes(app: FastifyInstance) {
   });
 
   // ---------- SponsorBlock (k-anonymous hash prefix lookup) ----------
+  // ---------- Return YouTube Dislike ----------
+  app.get('/api/ryd/:id', async (req, reply) => {
+    requireUser(req);
+    const id = VIDEO_ID.parse((req.params as any).id);
+    const votes = await getVotes(id);
+    if (!votes) return reply.code(404).send({ error: 'Keine Daten' });
+    return votes;
+  });
+
+  // ---------- DeArrow thumbnails (rendered frame at the voted timestamp) ----------
+  app.get('/api/dearrow/thumb/:id', async (req, reply) => {
+    requireUser(req);
+    const id = VIDEO_ID.parse((req.params as any).id);
+    const { t, d } = z.object({ t: z.coerce.number().min(0).max(24 * 3600), d: z.coerce.number().min(0).max(48 * 3600).optional() }).parse(req.query);
+    // DeArrow renders frames on demand and is often busy: until it has one, show
+    // YouTube's own automatic frame closest to the voted time – never the clickbait one.
+    const fallback = `/img/i.ytimg.com/vi/${id}/${nearestAutoFrame(t, d)}.jpg`;
+    try {
+      const res = await request(`${config.dearrowThumbApi}/api/v1/getThumbnail?videoID=${id}&time=${t}&generateNow=true`, { headersTimeout: 6000, bodyTimeout: 8000 });
+      const ct = String(res.headers['content-type'] ?? '');
+      if (res.statusCode !== 200 || !ct.startsWith('image/')) {
+        await res.body.dump();
+        return reply.header('cache-control', 'private, max-age=600').redirect(fallback);
+      }
+      const body = Buffer.from(await res.body.arrayBuffer());
+      return reply.header('content-type', ct).header('cache-control', 'private, max-age=86400').send(body);
+    } catch {
+      return reply.header('cache-control', 'no-store').redirect(fallback);
+    }
+  });
+
   app.get('/api/sponsorblock/:id', async (req) => {
     requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);

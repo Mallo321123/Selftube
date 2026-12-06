@@ -8,6 +8,9 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 - **Voller Takeout-Import:** Abos, Wiedergabeverlauf (JSON oder HTML), Playlists, „Später ansehen“ und „Mag ich“. Funktioniert auch mit deutschen und anderssprachigen Exporten.
 - **SponsorBlock:** Pro Kategorie einstellbar (automatisch überspringen, Button, nur anzeigen, aus). Die Abfrage läuft k-anonym über ein Hash-Präfix.
 - **Alle Formate:** Videos, Shorts (vertikaler Feed) und Livestreams. Jedes Format lässt sich einzeln ausblenden.
+- **DeArrow & Return YouTube Dislike (optional):** Unter *Einstellungen → Erweiterungen* einschaltbar: Community-Titel und -Thumbnails statt Clickbait, und geschätzte Dislike-Zahlen. Die Abfragen stellt der Server, DeArrow k-anonym über ein Hash-Präfix. Ist der DeArrow-Thumbnail-Server ausgelastet, zeigt Selftube YouTubes automatisches Standbild nahe am gewählten Zeitpunkt.
+- **Statistiken:** Schauzeit pro Tag und Wochentag, meistgeschaute Kanäle, Formate, von SponsorBlock gesparte Zeit und Verlauf pro Monat – alles auf dem eigenen Server berechnet.
+- **Import & Export:** Import aus Google Takeout, NewPipe (Datenbank-Backup oder Abo-JSON), FreeTube, Invidious (JSON oder OPML) und aus einer anderen Selftube-Instanz. Export als Komplett-JSON (wieder importierbar), OPML, NewPipe- und Invidious-Format.
 - **Kanäle blockieren:** Über das ⋮-Menü eines Videos oder auf der Kanalseite („Kanal nicht empfehlen“). Videos blockierter Kanäle tauchen nicht mehr auf Startseite, Abo-Feed, Shorts, Suche und ähnlichen Videos auf. Die Kanalseite selbst bleibt erreichbar, die Liste steht unter *Einstellungen → Inhalte*.
 - **KI-Kennzeichnung:** Videos mit YouTubes Label „Mit KI erstellt“ bekommen einen KI-Chip, auf der Videoseite steht YouTubes Hinweistext. Optional blendet Selftube KI-Inhalte überall aus (Feeds, Suche, Kanäle, ähnliche Videos). Weil YouTube das Label nur auf der Videoseite liefert, prüft ein Hintergrundjob neue Videos einzeln (eine Anfrage alle 1,5 s, nur wenn jemand den Filter nutzt). Zusätzlich zählen eindeutige Titel-Hinweise wie `#aiart` oder „KI-generiert“.
 - **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
@@ -126,7 +129,9 @@ Die Sperrzähler liegen im Speicher. Nach einem Neustart beginnen sie von vorn. 
 | `FEED_REFRESH_MINUTES` | `30` | Abfrageintervall der Abo-Feeds |
 | `TRUST_PROXY` | `loopback,linklocal,uniquelocal` | Proxys, deren `X-Forwarded-For` geglaubt wird |
 | `API_RATE_LIMIT` | `120` | YouTube-Anfragen pro Minute und Benutzer |
-| `SPONSORBLOCK_API` | `https://sponsor.ajay.app` | Eigene SponsorBlock-Instanz möglich |
+| `SPONSORBLOCK_API` | `https://sponsor.ajay.app` | Eigene SponsorBlock-Instanz möglich (auch für DeArrow-Titel) |
+| `DEARROW_THUMB_API` | `https://dearrow-thumb.ajay.app` | DeArrow-Thumbnail-Server |
+| `RYD_API` | `https://returnyoutubedislikeapi.com` | Return-YouTube-Dislike-API |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
 | `VPN_CONTROL_URL` / `VPN_CONTROL_API_KEY` | – | gluetun-Steuerserver für automatischen Serverwechsel |
 | `VPN_AUTO_ROTATE` | `true` | Bei Bot-Prüfungen automatisch wechseln |

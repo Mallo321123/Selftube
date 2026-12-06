@@ -369,6 +369,14 @@ export function Watch() {
   const theater = !!settings?.player.theater;
   const toggleTheater = useCallback(() => void updateSettings((s) => ({ ...s, player: { ...s.player, theater: !s.player.theater } })), [updateSettings]);
 
+  const votes = useQuery({
+    queryKey: ['ryd', id],
+    queryFn: () => api<{ likes: number; dislikes: number; rating: number }>(`/api/ryd/${id}`),
+    enabled: !!settings?.extras.ryd,
+    staleTime: 30 * 60_000,
+    retry: false,
+  });
+
   // prefetch next video's details for instant transitions
   useEffect(() => {
     if (next) void qc.prefetchQuery({ queryKey: ['video', next.id], queryFn: () => api(`/api/videos/${next.id}`), staleTime: 10 * 60_000 });
@@ -405,7 +413,9 @@ export function Watch() {
 
   const info = d && (
     <div className="watch-info">
-      <h1 className="watch-title">{d.title}</h1>
+      <h1 className="watch-title" title={d.originalTitle ? `Original: ${d.originalTitle}` : undefined}>
+        {d.title}
+      </h1>
       <div className="watch-actions">
         <div className="owner">
           <Link to={d.channelId ? `/channel/${d.channelId}` : '#'}>
@@ -424,9 +434,18 @@ export function Watch() {
             <button onClick={() => rate(liked ? 'none' : 'like')} aria-pressed={liked}>
               <Icon name={liked ? 'likeFilled' : 'like'} /> {d.likes ? compactNumber(d.likes + (liked && !d.liked ? 1 : 0)) : ''}
             </button>
-            <button onClick={() => (status?.googleEnabled ? rate('dislike') : toast('„Mag ich nicht“ benötigt ein verknüpftes Google-Konto'))} aria-label="Mag ich nicht">
-              <Icon name="dislike" />
+            <button
+              onClick={() => (status?.googleEnabled ? rate('dislike') : toast('„Mag ich nicht“ benötigt ein verknüpftes Google-Konto'))}
+              aria-label="Mag ich nicht"
+              title={votes.data ? 'Geschätzt von Return YouTube Dislike' : undefined}
+            >
+              <Icon name="dislike" /> {votes.data ? compactNumber(votes.data.dislikes) : ''}
             </button>
+            {votes.data && votes.data.likes + votes.data.dislikes > 0 && (
+              <div className="ryd-bar" title={`${Math.round((votes.data.likes / (votes.data.likes + votes.data.dislikes)) * 100)} % positiv`}>
+                <div style={{ width: `${(votes.data.likes / (votes.data.likes + votes.data.dislikes)) * 100}%` }} />
+              </div>
+            )}
           </div>
           <button className="pill" onClick={(e) => setShareAnchor(e.currentTarget)}>
             <Icon name="share" /> Teilen

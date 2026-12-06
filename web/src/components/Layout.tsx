@@ -197,6 +197,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <SideLink to="/feed/playlists" icon="playlist" label="Playlists" />
         <SideLink to="/playlist?list=watch_later" icon="clock" label="Später ansehen" />
         <SideLink to="/playlist?list=liked" icon="like" label="Videos mit „Mag ich“" />
+        <SideLink to="/feed/stats" icon="stats" label="Statistiken" />
       </div>
       <div className="side-section">
         <Link to="/feed/channels" className="side-title">

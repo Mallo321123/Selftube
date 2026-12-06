@@ -48,6 +48,13 @@ export const settingsSchema = z.object({
         .prefault({}),
     })
     .prefault({}),
+  extras: z
+    .object({
+      dearrowTitles: z.boolean().default(false),
+      dearrowThumbs: z.boolean().default(false),
+      ryd: z.boolean().default(false),
+    })
+    .prefault({}),
   ui: z
     .object({
       theme: z.enum(['system', 'dark', 'light']).default('system'),

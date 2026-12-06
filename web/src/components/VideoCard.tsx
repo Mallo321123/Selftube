@@ -166,7 +166,7 @@ export const VideoCard = memo(function VideoCard({ v, hideChannel, list }: { v: 
         )}
         <div className="card-text">
           <Link to={videoHref(v, list)}>
-            <h3 className="card-title" title={v.title}>
+            <h3 className="card-title" title={v.originalTitle ? `${v.title}\n\nOriginal: ${v.originalTitle}` : v.title}>
               {v.title || <span className="muted">Video nicht verfügbar</span>}
             </h3>
           </Link>
@@ -197,7 +197,7 @@ export const VideoRow = memo(function VideoRow({ v, snippet, menuExtra, list }: 
       <div className="card-text">
         <div style={{ display: 'flex', gap: 8 }}>
           <Link to={videoHref(v, list)} style={{ flex: 1, minWidth: 0 }}>
-            <h3 className="card-title">{v.title || <span className="muted">Video nicht verfügbar</span>}</h3>
+            <h3 title={v.originalTitle ? `Original: ${v.originalTitle}` : undefined} className="card-title">{v.title || <span className="muted">Video nicht verfügbar</span>}</h3>
           </Link>
           <VideoMenuButton v={v} extra={menuExtra} />
         </div>
@@ -225,7 +225,7 @@ export const CompactVideo = memo(function CompactVideo({ v }: { v: VideoItem }) 
       </Link>
       <div className="card-text">
         <Link to={videoHref(v)}>
-          <h3 className="card-title">{v.title}</h3>
+          <h3 title={v.originalTitle ? `Original: ${v.originalTitle}` : undefined} className="card-title">{v.title}</h3>
         </Link>
         <div className="card-sub">
           <div>
@@ -256,7 +256,7 @@ export const ShortCard = memo(function ShortCard({ v }: { v: VideoItem }) {
         )}
       </div>
       <div>
-        <h3 className="card-title" style={{ WebkitLineClamp: 2 }}>
+        <h3 title={v.originalTitle ? `Original: ${v.originalTitle}` : undefined} className="card-title" style={{ WebkitLineClamp: 2 }}>
           {v.title}
         </h3>
         <div className="card-sub">

@@ -184,6 +184,34 @@ function ContentSettings() {
   );
 }
 
+function ExtrasSettings() {
+  const { s, set } = useSet();
+  const x = s.extras;
+  return (
+    <>
+      <h2>Erweiterungen</h2>
+      <p className="lead">
+        Community-Daten von Drittanbietern. Die Abfragen stellt dein Server, die Dienste sehen also weder deine IP noch dein Konto. Alles ist standardmäßig aus.
+      </p>
+      <h3>DeArrow</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Ersetzt reißerische Titel und Thumbnails durch Vorschläge der Community (vom SponsorBlock-Team). Abgefragt wird k-anonym über ein Hash-Präfix, wie bei
+        SponsorBlock. Den Originaltitel siehst du beim Darüberfahren mit der Maus.
+      </p>
+      <Row label="Titel ersetzen">
+        <Switch on={x.dearrowTitles} onChange={(v) => set('extras', { dearrowTitles: v })} />
+      </Row>
+      <Row label="Thumbnails ersetzen" hint="Zeigt ein von der Community gewähltes Standbild aus dem Video statt des Clickbait-Thumbnails">
+        <Switch on={x.dearrowThumbs} onChange={(v) => set('extras', { dearrowThumbs: v })} />
+      </Row>
+      <h3 style={{ marginTop: 28 }}>Return YouTube Dislike</h3>
+      <Row label="Dislikes anzeigen" hint="Geschätzte „Mag ich nicht“-Zahlen aus archivierten Daten und Nutzern der Browser-Erweiterung – keine offiziellen Werte">
+        <Switch on={x.ryd} onChange={(v) => set('extras', { ryd: v })} />
+      </Row>
+    </>
+  );
+}
+
 function SponsorSettings() {
   const { s, set } = useSet();
   const sb = s.sponsorblock;
@@ -423,8 +451,12 @@ function ImportSettings() {
 
   return (
     <>
-      <h2>YouTube-Daten importieren</h2>
-      <p className="lead">Abos, Wiedergabeverlauf und Playlists aus Google Takeout übernehmen. Mehrfaches Importieren ist unproblematisch – Duplikate werden zusammengeführt.</p>
+      <h2>Daten importieren</h2>
+      <p className="lead">
+        Abos, Wiedergabeverlauf und Playlists aus Google Takeout oder einer anderen App übernehmen. Mehrfaches Importieren ist unproblematisch – Duplikate werden
+        zusammengeführt.
+      </p>
+      <h3>Aus Google Takeout</h3>
       <ol className="muted" style={{ lineHeight: '24px', paddingLeft: 20 }}>
         <li>
           Öffne{' '}
@@ -438,6 +470,23 @@ function ImportSettings() {
         </li>
         <li>Lade das ZIP-Archiv (oder einzelne CSV/JSON/HTML-Dateien) hier hoch.</li>
       </ol>
+      <h3>Aus anderen Apps</h3>
+      <ul className="muted" style={{ lineHeight: '24px', paddingLeft: 20 }}>
+        <li>
+          <b>NewPipe</b> (auch Tubular, PipePipe): <i>Einstellungen → Backup und Wiederherstellung → Datenbank exportieren</i> – das ZIP enthält Abos, Verlauf mit
+          Position und Playlists. Ein reiner Abo-Export (JSON) geht auch.
+        </li>
+        <li>
+          <b>FreeTube</b>: <i>Einstellungen → Datenverwaltung</i> – Abos, Verlauf und Playlists jeweils im FreeTube-Format exportieren (<code>.db</code>) und alle hier
+          hochladen.
+        </li>
+        <li>
+          <b>Invidious</b>: <i>Einstellungen → Daten importieren/exportieren → Daten als JSON exportieren</i> (Abos, Verlauf, Playlists) oder Abos als OPML.
+        </li>
+        <li>
+          <b>Selftube</b>: der Komplett-Export einer anderen Instanz (siehe unten).
+        </li>
+      </ul>
       <div
         className={`dropzone ${over ? 'over' : ''}`}
         onClick={() => input.current?.click()}
@@ -451,8 +500,8 @@ function ImportSettings() {
       >
         <Icon name="upload" size={48} />
         <p style={{ fontSize: 16 }}>{uploading != null ? `Wird hochgeladen… ${uploading} %` : running ? 'Import läuft…' : 'Takeout-Dateien hierher ziehen oder klicken'}</p>
-        <p className="muted">.zip, .csv, .json, .html</p>
-        <input ref={input} type="file" multiple accept=".zip,.csv,.json,.html" hidden onChange={(e) => e.target.files && upload(e.target.files)} />
+        <p className="muted">.zip, .csv, .json, .html, .db, .opml</p>
+        <input ref={input} type="file" multiple accept=".zip,.csv,.json,.html,.db,.opml,.xml" hidden onChange={(e) => e.target.files && upload(e.target.files)} />
       </div>
       {imports.data?.map((i) => (
         <div className="card-box" key={i.id}>
@@ -484,9 +533,31 @@ function ImportSettings() {
           )}
         </div>
       ))}
+      <h2 style={{ marginTop: 40 }}>Daten exportieren</h2>
+      <p className="lead">Deine Daten gehören dir. Nimm sie mit – zu einer anderen Selftube-Instanz oder einer anderen App.</p>
+      <div className="export-list">
+        {EXPORTS.map(([file, title, hint]) => (
+          <a key={file} className="set-row export-row" href={`/api/export/${file}`} download>
+            <div>
+              <div className="lbl">{title}</div>
+              <div className="hint">{hint}</div>
+            </div>
+            <span className="pill">
+              <Icon name="save" size={20} /> Herunterladen
+            </span>
+          </a>
+        ))}
+      </div>
     </>
   );
 }
+
+const EXPORTS: [string, string, string][] = [
+  ['selftube.json', 'Komplett-Export (Selftube)', 'Abos, Verlauf mit Positionen, Playlists, blockierte Kanäle und Einstellungen – lässt sich in Selftube wieder importieren'],
+  ['subscriptions.opml', 'Abos als OPML', 'Für RSS-Reader, Invidious, FreeTube und die meisten anderen Apps'],
+  ['newpipe.json', 'Abos für NewPipe', 'Auch für LibreTube, Tubular und FreeTube'],
+  ['invidious.json', 'Invidious-Format', 'Abos, Verlauf und Playlists für eine Invidious-Instanz'],
+];
 
 function AdminSettings() {
   const toast = useToast();
@@ -682,7 +753,8 @@ const SECTIONS: [string, string, IconName, () => ReactNode][] = [
   ['player', 'Wiedergabe', 'play', () => <PlayerSettings />],
   ['content', 'Inhalte & Darstellung', 'eye', () => <ContentSettings />],
   ['sponsorblock', 'SponsorBlock', 'skip', () => <SponsorSettings />],
-  ['import', 'Import', 'upload', () => <ImportSettings />],
+  ['extras', 'Erweiterungen', 'tune', () => <ExtrasSettings />],
+  ['import', 'Import & Export', 'upload', () => <ImportSettings />],
   ['account', 'Konto', 'person', () => <AccountSettings />],
 ];
 
