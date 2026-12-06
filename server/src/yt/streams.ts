@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { TtlCache } from '../util/cache.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
 import { isBotCheck, onVpnRotated, reportBotSignal, rotateVpn, vpnEnabled } from './vpn.js';
+import { clearPoTokens, getPoToken, potEnabled } from './potoken.js';
 
 const execFileP = promisify(execFile);
 
@@ -55,15 +56,26 @@ const cache = new TtlCache<ResolvedStreams>(300);
 const clientHealth = new Map<string, { lastFail: number; fails: number; ok: number; streak: number }>();
 const BREAKER_MS = 10 * 60_000;
 
+/** Web clients only work with a PO token (and today often only via SABR). */
+const NEEDS_POT = new Set(['WEB', 'MWEB']);
+
+/** Configured clients, plus MWEB as a last InnerTube fallback when a PO token provider is set up. */
+export function configuredClients(): string[] {
+  const list = config.ytClients.filter((c) => potEnabled() || !NEEDS_POT.has(c));
+  if (potEnabled() && !list.includes('MWEB')) list.push('MWEB');
+  return list;
+}
+
 function orderedClients(): string[] {
+  const all = configuredClients();
   const now = Date.now();
   const open = (c: string) => {
     const h = clientHealth.get(c);
     return !!h && h.streak >= 2 && now - h.lastFail < BREAKER_MS;
   };
-  const usable = config.ytClients.filter((c) => !open(c));
+  const usable = all.filter((c) => !open(c));
   // never skip everything – if all breakers are open, try the configured order again
-  return usable.length ? usable : [...config.ytClients];
+  return usable.length ? usable : all;
 }
 
 function mark(client: string, ok: boolean) {
@@ -165,7 +177,15 @@ function parseMime(mimeType: string): { mime: string; codecs: string } {
 
 async function viaInnertube(id: string, client: string): Promise<ResolvedStreams> {
   const session = await yt();
-  const info: any = await session.getBasicInfo(id, { client: client as any });
+  // Web clients need a PO token bound to this session's visitor ID; it goes into
+  // the player request and onto every stream URL (pot=…).
+  let pot: string | undefined;
+  if (NEEDS_POT.has(client)) {
+    const visitor = session.session.context.client.visitorData;
+    if (!visitor) throw new Error('no visitor data for PO token');
+    pot = await getPoToken(visitor);
+  }
+  const info: any = await session.getBasicInfo(id, { client: client as any, ...(pot ? { po_token: pot } : {}) });
   const ps = info.playability_status;
   if (ps?.status && ps.status !== 'OK') throw new Error(`${ps.status}: ${ps.reason ?? ''}`.trim());
   const sd = info.streaming_data;
@@ -188,8 +208,14 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
   const player = session.session.player;
   const conv = async (f: any): Promise<StreamFormat | null> => {
     try {
-      const url = f.url && !f.signature_cipher && !f.cipher && !/[?&]n=/.test(f.url) ? f.url : await f.decipher(player);
+      let url: string = f.url && !f.signature_cipher && !f.cipher && !/[?&]n=/.test(f.url) ? f.url : await f.decipher(player);
       if (!url) return null;
+      if (pot) {
+        const u = new URL(url);
+        if (u.searchParams.get('sabr') === '1') return null; // SABR needs YouTube's own protocol
+        u.searchParams.set('pot', pot);
+        url = u.toString();
+      }
       const { mime, codecs } = parseMime(f.mime_type);
       return {
         itag: f.itag,
@@ -239,6 +265,13 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
 async function viaYtdlp(id: string): Promise<ResolvedStreams> {
   const args = ['-J', '--no-warnings', '--no-playlist', '--skip-download', ...config.ytdlpExtraArgs];
   if (config.ytProxy) args.push('--proxy', config.ytProxy);
+  if (potEnabled()) {
+    // bgutil plugin: tokens for every client that needs one; mweb as an extra fallback
+    args.push('--extractor-args', `youtubepot-bgutilhttp:base_url=${config.potProviderUrl}`);
+    if (!config.ytdlpExtraArgs.some((a) => a.includes('player_client') || a.includes('player-client'))) {
+      args.push('--extractor-args', 'youtube:player_client=default,mweb');
+    }
+  }
   args.push('--', `https://www.youtube.com/watch?v=${id}`);
   const { stdout } = await execFileP(config.ytdlpPath, args, { timeout: 45_000, maxBuffer: 64 * 1024 * 1024 });
   const d = JSON.parse(stdout);
@@ -365,6 +398,7 @@ async function resolve(id: string): Promise<ResolvedStreams> {
 onVpnRotated(() => {
   cache.clear();
   clientHealth.clear();
+  clearPoTokens();
   resetYt();
 });
 

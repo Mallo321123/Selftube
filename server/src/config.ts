@@ -58,6 +58,8 @@ export const config = {
 
   sponsorblockApi: (env.SPONSORBLOCK_API ?? 'https://sponsor.ajay.app').replace(/\/$/, ''),
   dearrowThumbApi: (env.DEARROW_THUMB_API ?? 'https://dearrow-thumb.ajay.app').replace(/\/$/, ''),
+  /** e.g. http://pot-provider:4416 – empty disables PO tokens */
+  potProviderUrl: (env.POT_PROVIDER_URL ?? '').replace(/\/$/, ''),
   rydApi: (env.RYD_API ?? 'https://returnyoutubedislikeapi.com').replace(/\/$/, ''),
 
   /** Optional gluetun control server for automatic VPN server rotation. */

@@ -10,7 +10,8 @@ import { requireAdmin, requireUser } from '../auth.js';
 import { rotateVpn, vpnState } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
-import { buildDashManifest, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
+import { buildDashManifest, configuredClients, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
+import { potStatus } from '../yt/potoken.js';
 import { getComments, getReplies, getVideoDetails } from '../yt/info.js';
 import { storeAi } from '../yt/ai.js';
 import { applyDeArrow, getBranding, getVotes } from '../yt/community.js';
@@ -197,7 +198,7 @@ export async function mediaRoutes(app: FastifyInstance) {
 
   app.get('/api/health/streams', async (req) => {
     requireUser(req);
-    return { clients: config.ytClients, health: streamHealth(), ytdlp: config.ytdlpEnabled };
+    return { clients: configuredClients(), health: streamHealth(), ytdlp: config.ytdlpEnabled, pot: await potStatus() };
   });
 
   // ---------- proxies (no auth cookie check on media for <video>/<img> performance would be nice,

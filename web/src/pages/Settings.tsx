@@ -562,7 +562,7 @@ const EXPORTS: [string, string, string][] = [
 function AdminSettings() {
   const toast = useToast();
   const users = useQuery({ queryKey: ['admin-users'], queryFn: () => api<{ users: any[]; registration: 'open' | 'closed' }>('/api/admin/users') });
-  const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean }>('/api/health/streams') });
+  const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean; pot?: { enabled: boolean; reachable?: boolean; version?: string; lastOk?: string; lastError?: string; cached: number } }>('/api/health/streams') });
   const vpn = useQuery({
     queryKey: ['vpn'],
     queryFn: () => api<{ enabled: boolean; autoRotate: boolean; status?: string; ip?: string; lastRotation?: string; lastReason?: string; rotations: number; lastError?: string; rotating: boolean }>('/api/admin/vpn'),
@@ -725,6 +725,14 @@ function AdminSettings() {
       )}
       <h3 style={{ marginTop: 32 }}>Stream-Abruf</h3>
       <p className="muted">Reihenfolge der YouTube-Clients: {health.data?.clients.join(' → ')} → {health.data?.ytdlp ? 'yt-dlp' : '(yt-dlp deaktiviert)'}</p>
+      <p className="muted">
+        PO-Token-Provider:{' '}
+        {!health.data?.pot?.enabled
+          ? 'nicht eingerichtet (POT_PROVIDER_URL)'
+          : health.data.pot.reachable
+            ? `erreichbar (Version ${health.data.pot.version ?? '?'})${health.data.pot.lastOk ? `, letzter Token ${new Date(health.data.pot.lastOk).toLocaleString('de-DE')}` : ''}${health.data.pot.lastError ? ` – letzter Fehler: ${health.data.pot.lastError}` : ''}`
+            : `nicht erreichbar${health.data.pot.lastError ? ` – ${health.data.pot.lastError}` : ''}`}
+      </p>
       <table className="tbl">
         <thead>
           <tr>

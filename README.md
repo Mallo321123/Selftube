@@ -114,6 +114,24 @@ Die Sperrzähler liegen im Speicher. Nach einem Neustart beginnen sie von vorn. 
 - Der Video-Proxy streamt direkt (undici) und unterstützt Range-Requests.
 - Frontend: Code-Splitting pro Seite. Shaka Player wird erst geladen, wenn ein Video startet. Gehashte Assets werden ein Jahr gecacht. Die nächste Video-Seite wird vorab geladen.
 
+
+## PO-Token-Provider (optional)
+
+YouTube verlangt von Web-Clients einen „Proof of Origin“-Token, den das verschleierte BotGuard-Skript im Browser erzeugt. Selftube kommt meist ohne aus (App-Clients wie Vision Pro/iOS/TV), aber wenn YouTube diese Zugänge sperrt, hilft ein selbst gehosteter [bgutil-Provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider):
+
+- Selftube probiert dann zusätzlich den Mobile-Web-Client mit Token (aktuell oft nur 360p, weil YouTube Web-Clients sonst auf SABR zwingt).
+- yt-dlp bekommt über das mitgelieferte Plugin Tokens für alle Clients, die einen brauchen.
+
+```bash
+docker compose --profile pot up -d
+```
+
+und in der `.env`: `POT_PROVIDER_URL=http://pot-provider:4416`. Der Status steht unter *Einstellungen → Verwaltung*.
+
+**Datenschutz:** Der Provider läuft nur bei dir. BotGuard vermisst dort die Server-Umgebung, nie den Browser deiner Nutzer, und Google erfährt nichts, was es durch die Video-Abrufe nicht ohnehin sieht. Weil der Provider fremden, verschleierten Code ausführt, läuft er ohne Rechte, mit schreibgeschütztem Dateisystem und in einem eigenen Netz ohne Zugriff auf die Datenbank. Seinen Port nie veröffentlichen – der Server hat keine Authentifizierung. Mit VPN holt er seine Tokens über dieselbe Ausgangs-IP. Öffentliche Token-Dienste bitte nicht verwenden: Die sähen, welche Videos deine Instanz abruft.
+
+Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei einem Update beide gemeinsam anheben.
+
 ## Konfiguration
 
 | Variable | Standard | Beschreibung |
@@ -131,6 +149,7 @@ Die Sperrzähler liegen im Speicher. Nach einem Neustart beginnen sie von vorn. 
 | `API_RATE_LIMIT` | `120` | YouTube-Anfragen pro Minute und Benutzer |
 | `SPONSORBLOCK_API` | `https://sponsor.ajay.app` | Eigene SponsorBlock-Instanz möglich (auch für DeArrow-Titel) |
 | `DEARROW_THUMB_API` | `https://dearrow-thumb.ajay.app` | DeArrow-Thumbnail-Server |
+| `POT_PROVIDER_URL` | – | PO-Token-Provider, z. B. `http://pot-provider:4416` |
 | `RYD_API` | `https://returnyoutubedislikeapi.com` | Return-YouTube-Dislike-API |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
 | `VPN_CONTROL_URL` / `VPN_CONTROL_API_KEY` | – | gluetun-Steuerserver für automatischen Serverwechsel |
