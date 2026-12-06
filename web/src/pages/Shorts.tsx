@@ -108,7 +108,7 @@ function ShortPlayer({ v, active, muted, setMuted }: { v: VideoItem; active: boo
         </button>
         <div className="short-overlay">
           <Link to={v.channelId || d?.channelId ? `/channel/${v.channelId ?? d?.channelId}` : '#'} style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 500 }}>
-            <Avatar src={d?.channelAvatar ?? v.channelAvatar} name={d?.channelName ?? v.channelName} size={32} />
+            <Avatar src={d?.channelAvatar ?? v.channelAvatar} name={d?.channelName ?? v.channelName} channelId={v.channelId ?? d?.channelId} size={32} />
             {d?.channelName ?? v.channelName}
           </Link>
           <div className="t">{d?.title ?? v.title}</div>

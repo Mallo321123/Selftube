@@ -204,7 +204,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </Link>
         {shown.map((s) => (
           <NavLink key={s.id} to={`/channel/${s.id}`} className={({ isActive }) => `side-item ${isActive ? 'active' : ''}`}>
-            <Avatar src={s.avatar} name={s.name} size={24} />
+            <Avatar src={s.avatar || undefined} name={s.name} channelId={s.id} size={24} />
             <span>{s.name}</span>
           </NavLink>
         ))}

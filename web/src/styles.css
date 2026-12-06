@@ -505,6 +505,22 @@ img {
   align-items: center;
   gap: 3px;
 }
+.badge.watched {
+  left: 8px;
+  right: auto;
+  top: 8px;
+  bottom: auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.thumb.is-watched img {
+  opacity: 0.6;
+}
+.card:hover .thumb.is-watched img,
+.short-card:hover .thumb.is-watched img {
+  opacity: 1;
+}
 .progress {
   position: absolute;
   left: 0;
@@ -586,9 +602,10 @@ img {
   position: relative;
   min-width: 0;
 }
-.row .thumb {
+.row .row-thumb {
   width: 360px;
   max-width: 45%;
+  flex-shrink: 0;
 }
 .row .card-title {
   font-size: 18px;
@@ -622,7 +639,7 @@ img {
   gap: 16px;
 }
 @media (max-width: 700px) {
-  .row .thumb {
+  .row .row-thumb {
     width: 160px;
   }
   .row .card-title {

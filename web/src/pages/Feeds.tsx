@@ -172,7 +172,7 @@ export function ChannelsList() {
         {list.map((s) => (
           <Link key={s.id} to={`/channel/${s.id}`} className="row" style={{ alignItems: 'center' }}>
             <div style={{ width: 136, display: 'flex', justifyContent: 'center' }}>
-              <Avatar src={s.avatar} name={s.name} size={88} />
+              <Avatar src={s.avatar || undefined} name={s.name} channelId={s.id} size={88} />
             </div>
             <div className="card-text">
               <h3 className="card-title" style={{ fontSize: 18 }}>

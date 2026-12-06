@@ -2,8 +2,50 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser } from '../auth.js';
-import { attachProgress, filterKinds } from '../library.js';
+import { attachProgress, filterKinds, rememberAvatars } from '../library.js';
+import { ensureChannels, enrichChannel } from '../yt/feeds.js';
+import type { FeedItem } from '../yt/normalize.js';
 import { getChannel, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
+
+async function withProgress(userId: number, items: FeedItem[]) {
+  void rememberAvatars(items).catch(() => {});
+  return attachProgress(userId, items);
+}
+
+// On-demand avatar lookup for channels we only know by ID (history, playlists).
+const avatarInflight = new Map<string, Promise<string>>();
+let avatarActive = 0;
+const avatarQueue: (() => void)[] = [];
+async function withAvatarSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (avatarActive >= 3) await new Promise<void>((r) => avatarQueue.push(r));
+  avatarActive++;
+  try {
+    return await fn();
+  } finally {
+    avatarActive--;
+    avatarQueue.shift()?.();
+  }
+}
+
+async function channelAvatar(id: string): Promise<string> {
+  const [row] = await sql<{ avatar_url: string | null }[]>`SELECT avatar_url FROM channels WHERE id = ${id}`;
+  if (row && row.avatar_url !== null) return row.avatar_url;
+  let p = avatarInflight.get(id);
+  if (!p) {
+    p = withAvatarSlot(async () => {
+      await ensureChannels([{ id }]);
+      try {
+        await enrichChannel(id);
+      } catch {
+        await sql`UPDATE channels SET avatar_url = '' WHERE id = ${id} AND avatar_url IS NULL`;
+      }
+      const [r] = await sql<{ avatar_url: string | null }[]>`SELECT avatar_url FROM channels WHERE id = ${id}`;
+      return r?.avatar_url ?? '';
+    }).finally(() => avatarInflight.delete(id));
+    avatarInflight.set(id, p);
+  }
+  return p;
+}
 
 const pickers: Record<string, (o: any) => any[]> = {
   search: (o) => o.results ?? [],
@@ -29,7 +71,7 @@ export async function browseRoutes(app: FastifyInstance) {
     if (q.date) filters.upload_date = q.date;
     if (q.duration) filters.duration = q.duration;
     const res = await search(q.q, filters);
-    return { ...res, items: await attachProgress(user.id, filterKinds(user.settings, res.items)) };
+    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items)) };
   });
 
   app.get('/api/search/suggestions', async (req) => {
@@ -44,7 +86,15 @@ export async function browseRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const { t, kind } = z.object({ t: z.string(), kind: z.enum(['search', 'videos', 'playlists', 'playlist']) }).parse(req.query);
     const res = await nextPage(t, pickers[kind]);
-    return { ...res, items: await attachProgress(user.id, filterKinds(user.settings, res.items)) };
+    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items)) };
+  });
+
+  app.get('/api/channels/:id/avatar', async (req, reply) => {
+    requireUser(req);
+    const { id } = z.object({ id: z.string().regex(/^UC[\w-]{22}$/) }).parse(req.params);
+    const url = await channelAvatar(id);
+    if (!url) return reply.code(404).header('cache-control', 'private, max-age=3600').send({ error: 'Kein Avatar' });
+    return reply.header('cache-control', 'private, max-age=86400').redirect(url);
   });
 
   app.get('/api/channels/:id', async (req) => {
@@ -60,13 +110,13 @@ export async function browseRoutes(app: FastifyInstance) {
     const { id, tab } = z.object({ id: z.string(), tab: z.enum(['videos', 'shorts', 'streams', 'playlists']) }).parse(req.params);
     const channelId = await resolveChannelId(id);
     const res = await getChannelTab(channelId, tab as ChannelTab);
-    return { ...res, items: await attachProgress(user.id, res.items) };
+    return { ...res, items: await withProgress(user.id, res.items) };
   });
 
   app.get('/api/yt-playlists/:id', async (req) => {
     const user = requireUser(req);
     const { id } = z.object({ id: z.string().regex(/^[\w-]{10,64}$/) }).parse(req.params);
     const p = await getYtPlaylist(id);
-    return { ...p, items: await attachProgress(user.id, p.items) };
+    return { ...p, items: await withProgress(user.id, p.items) };
   });
 }

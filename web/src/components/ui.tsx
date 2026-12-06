@@ -98,8 +98,10 @@ export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boo
 }
 
 const COLORS = ['#c2185b', '#7b1fa2', '#512da8', '#1976d2', '#0097a7', '#388e3c', '#f57c00', '#5d4037', '#455a64'];
-export function Avatar({ src, name, size = 36, className = '' }: { src?: string; name?: string; size?: number; className?: string }) {
+export function Avatar({ src, name, channelId, size = 36, className = '' }: { src?: string; name?: string; channelId?: string; size?: number; className?: string }) {
   const [broken, setBroken] = useState(false);
+  // Without a known image, ask the server – it looks the channel up once and caches it.
+  if (!src && channelId && /^UC[\w-]{22}$/.test(channelId)) src = `/api/channels/${channelId}/avatar`;
   if (src && !broken) {
     return <img src={src} alt="" className={`card-avatar ${className}`} style={{ width: size, height: size }} loading="lazy" onError={() => setBroken(true)} />;
   }

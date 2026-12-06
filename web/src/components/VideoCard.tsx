@@ -10,12 +10,32 @@ import { SaveDialog } from './SaveDialog';
 export const videoHref = (v: VideoItem, list?: string) => (v.kind === 'short' ? `/shorts/${v.id}` : `/watch?v=${v.id}${list ? `&list=${list}` : ''}`);
 const channelHref = (id?: string) => (id ? `/channel/${id}` : undefined);
 
+/** Progress info for thumbnails: partial bar, or "watched" (>= 90 % or imported from Takeout). */
+export function watchState(v: VideoItem): { pct: number; watched: boolean } | null {
+  const p = v.progress;
+  if (!p) return null;
+  if (p.pos < 1) return { pct: 100, watched: true }; // imported – watched, position unknown
+  const dur = p.dur || v.durationS;
+  if (!dur) return { pct: 0, watched: false };
+  const pct = Math.min(100, (p.pos / dur) * 100);
+  return { pct: pct >= 90 ? 100 : pct, watched: pct >= 90 };
+}
+
+function WatchedBadge() {
+  return (
+    <span className="badge watched" title="Bereits gesehen">
+      <Icon name="check" size={14} /> Gesehen
+    </span>
+  );
+}
+
 function Thumb({ v, q = 'hq' }: { v: VideoItem; q?: 'mq' | 'hq' }) {
   const [src, setSrc] = useState(v.thumbnail ?? thumb(v.id, q));
-  const pct = v.progress && (v.progress.dur || v.durationS) ? Math.min(100, (v.progress.pos / (v.progress.dur || v.durationS!)) * 100) : 0;
+  const ws = watchState(v);
   return (
-    <div className="thumb">
+    <div className={`thumb ${ws?.watched ? 'is-watched' : ''}`}>
       <img src={src} alt="" loading="lazy" decoding="async" onError={() => src !== thumb(v.id, 'mq') && setSrc(thumb(v.id, 'mq'))} />
+      {ws?.watched && <WatchedBadge />}
       {v.kind === 'live' && !v.durationS ? (
         <span className="badge live">
           <Icon name="live" size={14} /> LIVE
@@ -25,9 +45,9 @@ function Thumb({ v, q = 'hq' }: { v: VideoItem; q?: 'mq' | 'hq' }) {
       ) : v.durationS ? (
         <span className="badge">{formatDuration(v.durationS)}</span>
       ) : null}
-      {(pct > 0 || (v.progress && !v.progress.dur && v.progress.pos === 0 && v.watchedAt)) && (
+      {ws && ws.pct > 0 && (
         <div className="progress">
-          <div style={{ width: `${pct || 100}%` }} />
+          <div style={{ width: `${ws.pct}%` }} />
         </div>
       )}
     </div>
@@ -117,7 +137,7 @@ export const VideoCard = memo(function VideoCard({ v, hideChannel, list }: { v: 
       <div className="card-meta">
         {!hideChannel && (
           <Link to={channelHref(v.channelId) ?? '#'}>
-            <Avatar src={v.channelAvatar} name={v.channelName} />
+            <Avatar src={v.channelAvatar} name={v.channelName} channelId={v.channelId} />
           </Link>
         )}
         <div className="card-text">
@@ -147,7 +167,7 @@ export const VideoCard = memo(function VideoCard({ v, hideChannel, list }: { v: 
 export const VideoRow = memo(function VideoRow({ v, snippet, menuExtra, list }: { v: VideoItem; snippet?: string; menuExtra?: (close: () => void) => ReactNode; list?: string }) {
   return (
     <div className="row">
-      <Link to={videoHref(v, list)} className="thumb" style={{ background: 'none' }}>
+      <Link to={videoHref(v, list)} className="row-thumb">
         <Thumb v={v} />
       </Link>
       <div className="card-text">
@@ -162,7 +182,7 @@ export const VideoRow = memo(function VideoRow({ v, snippet, menuExtra, list }: 
         </div>
         {v.channelName && (
           <div className="row-channel">
-            {v.channelAvatar && <img src={v.channelAvatar} alt="" loading="lazy" />}
+            <Avatar src={v.channelAvatar} name={v.channelName} channelId={v.channelId} size={24} />
             <ChannelLine v={v} />
           </div>
         )}
@@ -199,10 +219,17 @@ export const CompactVideo = memo(function CompactVideo({ v }: { v: VideoItem }) 
 
 export const ShortCard = memo(function ShortCard({ v }: { v: VideoItem }) {
   const [src, setSrc] = useState(v.thumbnail ?? shortThumb(v.id));
+  const ws = watchState(v);
   return (
     <Link to={`/shorts/${v.id}`} className="short-card">
-      <div className="thumb">
+      <div className={`thumb ${ws?.watched ? 'is-watched' : ''}`}>
         <img src={src} alt="" loading="lazy" onError={() => setSrc(thumb(v.id))} />
+        {ws?.watched && <WatchedBadge />}
+        {ws && ws.pct > 0 && (
+          <div className="progress">
+            <div style={{ width: `${ws.pct}%` }} />
+          </div>
+        )}
       </div>
       <div>
         <h3 className="card-title" style={{ WebkitLineClamp: 2 }}>

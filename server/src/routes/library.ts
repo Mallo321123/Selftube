@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser, type AuthUser } from '../auth.js';
 import { settingsSchema } from '../settings.js';
-import { allowedKinds, attachProgress, filterKinds, isWatched, rememberVideos, rowToItem, type VideoRow } from '../library.js';
+import { allowedKinds, attachProgress, filterKinds, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
 import { ensureChannels, refreshChannel, enrichChannel } from '../yt/feeds.js';
 import { getVideoDetails } from '../yt/info.js';
 import { TtlCache } from '../util/cache.js';
@@ -33,7 +33,7 @@ async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: st
       AND v.published_at IS NOT NULL
       ${opts.before ? sql`AND v.published_at < ${opts.before}` : sql``}
       ${opts.channelId ? sql`AND v.channel_id = ${opts.channelId}` : sql``}
-      ${opts.hideWatched ? sql`AND (h.video_id IS NULL OR h.position_s < COALESCE(h.duration_s, v.duration_s, 1e9) * 0.9)` : sql``}
+      ${opts.hideWatched ? sql`AND (h.video_id IS NULL OR (h.position_s >= 1 AND h.position_s < COALESCE(h.duration_s, v.duration_s, 1e9) * 0.9))` : sql``}
     ORDER BY v.published_at DESC
     LIMIT ${opts.limit}`;
   return rows.map(rowToItem);
@@ -99,6 +99,7 @@ export async function libraryRoutes(app: FastifyInstance) {
       s.content.relatedFromHistory ? recommendations(user).catch(() => []) : Promise.resolve([]),
     ]);
     const recItems = (await attachProgress(user.id, filterKinds(s, recs))).filter((i) => !isWatched(i));
+    void rememberAvatars(recItems).catch(() => {});
     // interleave: 2 subscription videos, 1 recommendation
     const items: VideoItem[] = [];
     const seen = new Set<string>();

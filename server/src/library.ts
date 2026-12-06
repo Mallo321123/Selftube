@@ -98,8 +98,31 @@ export function filterKinds<T extends FeedItem>(s: Settings, items: T[]): T[] {
   return items.filter((i) => i.type !== 'video' || kinds.has((i as VideoItem).kind));
 }
 
+/**
+ * "Watched" = played to >= 90 %, or a history entry without position
+ * (imported from Takeout – we know it was watched, just not how far).
+ */
 export function isWatched(i: VideoItem): boolean {
   if (!i.progress) return false;
+  if (i.progress.pos < 1) return true;
   const dur = i.progress.dur ?? i.durationS;
-  return !!dur && i.progress.pos / dur > 0.9;
+  return !!dur && i.progress.pos / dur >= 0.9;
+}
+
+/** Remembers channel avatars seen in YouTube responses (no extra requests). */
+export async function rememberAvatars(items: FeedItem[]): Promise<void> {
+  const seen = new Map<string, { id: string; name: string | null; avatar_url: string }>();
+  for (const i of items) {
+    if (i.type !== 'video') continue;
+    const v = i as VideoItem;
+    if (v.channelId && v.channelAvatar && !seen.has(v.channelId)) {
+      seen.set(v.channelId, { id: v.channelId, name: v.channelName ?? null, avatar_url: v.channelAvatar });
+    }
+  }
+  if (seen.size === 0) return;
+  await sql`
+    INSERT INTO channels ${sql([...seen.values()], 'id', 'name', 'avatar_url')}
+    ON CONFLICT (id) DO UPDATE SET
+      avatar_url = COALESCE(NULLIF(channels.avatar_url, ''), EXCLUDED.avatar_url),
+      name = COALESCE(channels.name, EXCLUDED.name)`;
 }

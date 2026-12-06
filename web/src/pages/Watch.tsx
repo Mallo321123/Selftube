@@ -400,7 +400,7 @@ export function Watch() {
       <div className="watch-actions">
         <div className="owner">
           <Link to={d.channelId ? `/channel/${d.channelId}` : '#'}>
-            <Avatar src={d.channelAvatar} name={d.channelName} size={40} />
+            <Avatar src={d.channelAvatar} name={d.channelName} channelId={d.channelId} size={40} />
           </Link>
           <div style={{ minWidth: 0, marginRight: 12 }}>
             <Link to={d.channelId ? `/channel/${d.channelId}` : '#'} className="owner-name">
