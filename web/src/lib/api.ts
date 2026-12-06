@@ -15,6 +15,8 @@ export interface VideoItem {
   kind: VideoKind;
   thumbnail?: string;
   progress?: { pos: number; dur: number | null };
+  /** 'label' = YouTube's "Mit KI erstellt" disclosure, 'title' = the title says so. */
+  ai?: 'label' | 'title';
   watchedAt?: string;
 }
 export interface ChannelItem { type: 'channel'; id: string; name: string; avatar?: string; handle?: string; subscriberText?: string }
@@ -39,7 +41,7 @@ export interface Settings {
     theater: boolean;
     audioLang: string;
   };
-  content: { showVideos: boolean; showShorts: boolean; showLive: boolean; hideWatched: boolean; relatedFromHistory: boolean };
+  content: { showVideos: boolean; showShorts: boolean; showLive: boolean; hideWatched: boolean; hideAi: boolean; relatedFromHistory: boolean };
   sponsorblock: { enabled: boolean; showInBar: boolean; categories: Record<string, SbAction> };
   ui: { theme: 'system' | 'dark' | 'light'; history: boolean };
 }
@@ -67,6 +69,7 @@ export interface VideoDetails {
   chapters: { title: string; start: number }[];
   captions: { lang: string; name: string; url: string; auto: boolean }[];
   related: FeedItem[];
+  aiLabel?: { header: string; body: string };
   progress: { pos: number; dur: number | null } | null;
   subscribed: boolean;
   watchLater: boolean;

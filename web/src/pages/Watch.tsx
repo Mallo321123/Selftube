@@ -88,6 +88,15 @@ function Description({ d }: { d: VideoDetails }) {
         {d.viewsText ?? (d.views ? `${compactNumber(d.views)} Aufrufe` : '')} {d.publishedText ? ` ${d.publishedText}` : ''}
         {d.relativeDate && !open ? <span className="muted"> ({d.relativeDate})</span> : null}
       </div>
+      {d.aiLabel && (
+        <div className="ai-label">
+          <span className="ai-chip label">KI</span>
+          <div>
+            <div style={{ fontWeight: 500 }}>{d.aiLabel.header}</div>
+            {d.aiLabel.body && <div className="muted">{d.aiLabel.body}</div>}
+          </div>
+        </div>
+      )}
       <div className="desc-text">
         <RichText text={d.description || 'Keine Beschreibung'} />
       </div>

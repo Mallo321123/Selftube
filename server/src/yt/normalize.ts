@@ -19,6 +19,8 @@ export interface VideoItem {
   kind: VideoKind;
   thumbnail?: string;
   progress?: { pos: number; dur: number | null };
+  /** 'label' = YouTube's "Made with AI" disclosure, 'title' = the title says so. */
+  ai?: 'label' | 'title';
 }
 
 export interface ChannelItem {

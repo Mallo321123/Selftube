@@ -10,6 +10,7 @@ import { config } from '../config.js';
 import { mapLimit } from '../util/cache.js';
 import { ytDispatcher, yt } from './client.js';
 import { normalizeList, parseDuration, proxImg, type VideoKind } from './normalize.js';
+import { queueRecentAiChecks } from './ai.js';
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@' });
 
@@ -242,6 +243,8 @@ async function tick(log: (m: string) => void) {
         await enrichVideoMeta(v.id);
       } catch {}
     });
+
+    await queueRecentAiChecks();
   } catch (e: any) {
     log(`scheduler error: ${e?.message ?? e}`);
   } finally {

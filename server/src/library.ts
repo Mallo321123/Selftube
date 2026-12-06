@@ -1,6 +1,7 @@
 import { sql } from './db.js';
 import type { FeedItem, VideoItem, VideoKind } from './yt/normalize.js';
 import type { Settings } from './settings.js';
+import { queueAiCheck, titleLooksAi } from './yt/ai.js';
 
 export interface VideoRow {
   id: string;
@@ -14,6 +15,11 @@ export interface VideoRow {
   avatar_url?: string | null;
   position_s?: number | null;
   h_duration_s?: number | null;
+  ai?: boolean | null;
+}
+
+function aiSource(label: boolean | null | undefined, title: string | null | undefined): VideoItem['ai'] {
+  return label ? 'label' : titleLooksAi(title) ? 'title' : undefined;
 }
 
 export function rowToItem(r: VideoRow): VideoItem {
@@ -29,6 +35,7 @@ export function rowToItem(r: VideoRow): VideoItem {
     publishedAt: r.published_at ? new Date(r.published_at).toISOString() : undefined,
     kind: r.kind,
     progress: r.position_s != null ? { pos: r.position_s, dur: r.h_duration_s ?? r.duration_s ?? null } : undefined,
+    ai: aiSource(r.ai, r.title),
   };
 }
 
@@ -75,13 +82,35 @@ export async function attachProgress<T extends FeedItem>(userId: number, items: 
   if (ids.length === 0) return items;
   const rows = await sql<{ video_id: string; position_s: number; duration_s: number | null }[]>`
     SELECT video_id, position_s, duration_s FROM watch_history WHERE user_id = ${userId} AND video_id = ANY(${ids})`;
+  const aiRows = await sql<{ id: string; ai: boolean }[]>`
+    SELECT id, ai FROM videos WHERE id = ANY(${ids}) AND ai_checked_at IS NOT NULL`;
   const map = new Map(rows.map((r) => [r.video_id, r]));
+  const aiMap = new Map(aiRows.map((r) => [r.id, r.ai]));
   for (const i of items) {
     if (i.type !== 'video') continue;
+    const v = i as VideoItem;
     const h = map.get(i.id);
-    if (h) (i as VideoItem).progress = { pos: h.position_s, dur: h.duration_s ?? (i as VideoItem).durationS ?? null };
+    if (h) v.progress = { pos: h.position_s, dur: h.duration_s ?? v.durationS ?? null };
+    v.ai = aiSource(aiMap.get(i.id), v.title);
+    if (!aiMap.has(i.id)) unchecked.add(i.id);
   }
   return items;
+}
+
+// ids seen in YouTube lists whose AI label we don't know yet (consumed by filterAi)
+const unchecked = new Set<string>();
+
+/**
+ * Drops AI content if the user wants that. Unknown videos stay visible but get
+ * checked in the background, so they are filtered the next time.
+ */
+export function filterAi<T extends FeedItem>(s: Settings, items: T[]): T[] {
+  if (!s.content.hideAi) return items;
+  const ids = items.filter((i) => i.type === 'video' && unchecked.has(i.id)).map((i) => i.id);
+  for (const id of ids) unchecked.delete(id);
+  if (unchecked.size > 5000) unchecked.clear();
+  queueAiCheck(ids);
+  return items.filter((i) => i.type !== 'video' || !(i as VideoItem).ai);
 }
 
 export function allowedKinds(s: Settings): VideoKind[] {

@@ -115,6 +115,16 @@ function ChannelLine({ v }: { v: VideoItem }) {
   return href ? <Link to={href} onClick={(e) => e.stopPropagation()}>{v.channelName}</Link> : <span>{v.channelName}</span>;
 }
 
+/** Small "KI" chip next to the metadata, like YouTube's "Neu"/"4K" badges. */
+export function AiChip({ v }: { v: Pick<VideoItem, 'ai'> }) {
+  if (!v.ai) return null;
+  return (
+    <span className={`ai-chip ${v.ai}`} title={v.ai === 'label' ? 'Mit KI erstellt (Angabe des Kanals)' : 'Laut Titel KI-generiert'}>
+      KI
+    </span>
+  );
+}
+
 function Meta({ v }: { v: VideoItem }) {
   const views = viewsLabel(v);
   const pub = publishedLabel(v);
@@ -123,6 +133,7 @@ function Meta({ v }: { v: VideoItem }) {
       {views}
       {views && pub && <span className="dot" />}
       {pub}
+      <AiChip v={v} />
     </>
   );
 }
@@ -235,7 +246,10 @@ export const ShortCard = memo(function ShortCard({ v }: { v: VideoItem }) {
         <h3 className="card-title" style={{ WebkitLineClamp: 2 }}>
           {v.title}
         </h3>
-        <div className="card-sub">{viewsLabel(v)}</div>
+        <div className="card-sub">
+          {viewsLabel(v)}
+          <AiChip v={v} />
+        </div>
       </div>
     </Link>
   );

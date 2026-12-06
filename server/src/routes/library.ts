@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser, type AuthUser } from '../auth.js';
 import { settingsSchema } from '../settings.js';
-import { allowedKinds, attachProgress, filterKinds, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
+import { allowedKinds, attachProgress, filterAi, filterKinds, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
 import { ensureChannels, refreshChannel, enrichChannel } from '../yt/feeds.js';
 import { getVideoDetails } from '../yt/info.js';
 import { TtlCache } from '../util/cache.js';
@@ -20,10 +20,10 @@ const videoMeta = z.object({
   kind: z.enum(['video', 'short', 'live', 'upcoming']).optional(),
 });
 
-async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: string; limit: number; hideWatched: boolean; channelId?: string }) {
+async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: string; limit: number; hideWatched: boolean; hideAi: boolean; channelId?: string }) {
   const rows = await sql<VideoRow[]>`
     SELECT v.id, v.title, v.channel_id, COALESCE(c.name, v.channel_name) AS channel_name, v.published_at, v.duration_s, v.view_count, v.kind,
-           c.avatar_url, h.position_s, h.duration_s AS h_duration_s
+           c.avatar_url, h.position_s, h.duration_s AS h_duration_s, v.ai
     FROM subscriptions s
     JOIN videos v ON v.channel_id = s.channel_id
     LEFT JOIN channels c ON c.id = v.channel_id
@@ -34,10 +34,14 @@ async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: st
       ${opts.before ? sql`AND v.published_at < ${opts.before}` : sql``}
       ${opts.channelId ? sql`AND v.channel_id = ${opts.channelId}` : sql``}
       ${opts.hideWatched ? sql`AND (h.video_id IS NULL OR (h.position_s >= 1 AND h.position_s < COALESCE(h.duration_s, v.duration_s, 1e9) * 0.9))` : sql``}
+      ${opts.hideAi ? sql`AND v.ai IS NOT TRUE` : sql``}
     ORDER BY v.published_at DESC
     LIMIT ${opts.limit}`;
   return rows.map(rowToItem);
 }
+
+// The label is filtered in SQL; title hints afterwards (so paging by date stays intact).
+const dropAi = (on: boolean, items: VideoItem[]) => (on ? items.filter((i) => !i.ai) : items);
 
 const recCache = new TtlCache<VideoItem[]>(500, 60 * 60_000);
 
@@ -85,20 +89,22 @@ export async function libraryRoutes(app: FastifyInstance) {
       .parse(req.query);
     let kinds = allowedKinds(user.settings);
     if (q.kind !== 'all') kinds = kinds.filter((k) => k === q.kind || (q.kind === 'live' && k === 'upcoming'));
-    const items = await feedQuery(user, { kinds, before: q.before, limit: q.limit, hideWatched: user.settings.content.hideWatched });
-    return { items, next: items.length === q.limit ? items[items.length - 1].publishedAt : null };
+    const items = await feedQuery(user, { kinds, before: q.before, limit: q.limit, hideWatched: user.settings.content.hideWatched, hideAi: user.settings.content.hideAi });
+    return { items: dropAi(user.settings.content.hideAi, items), next: items.length === q.limit ? items[items.length - 1].publishedAt : null };
   });
 
   app.get('/api/home', async (req) => {
     const user = requireUser(req);
     const s = user.settings;
     const longKinds = allowedKinds(s).filter((k) => k !== 'short');
-    const [subs, shorts, recs] = await Promise.all([
-      longKinds.length ? feedQuery(user, { kinds: longKinds, limit: 36, hideWatched: true }) : Promise.resolve([]),
-      s.content.showShorts ? feedQuery(user, { kinds: ['short'], limit: 12, hideWatched: false }) : Promise.resolve([]),
+    const [subsRaw, shortsRaw, recs] = await Promise.all([
+      longKinds.length ? feedQuery(user, { kinds: longKinds, limit: 36, hideWatched: true, hideAi: s.content.hideAi }) : Promise.resolve([]),
+      s.content.showShorts ? feedQuery(user, { kinds: ['short'], limit: 12, hideWatched: false, hideAi: s.content.hideAi }) : Promise.resolve([]),
       s.content.relatedFromHistory ? recommendations(user).catch(() => []) : Promise.resolve([]),
     ]);
-    const recItems = (await attachProgress(user.id, filterKinds(s, recs))).filter((i) => !isWatched(i));
+    const subs = dropAi(s.content.hideAi, subsRaw);
+    const shorts = dropAi(s.content.hideAi, shortsRaw);
+    const recItems = filterAi(s, await attachProgress(user.id, filterKinds(s, recs))).filter((i) => !isWatched(i));
     void rememberAvatars(recItems).catch(() => {});
     // interleave: 2 subscription videos, 1 recommendation
     const items: VideoItem[] = [];
@@ -150,7 +156,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     const q = z.object({ before: z.string().datetime().optional(), q: z.string().max(200).optional(), limit: z.coerce.number().min(1).max(200).default(60) }).parse(req.query);
     const rows = await sql<(VideoRow & { last_watched_at: Date; watch_count: number })[]>`
       SELECT h.video_id AS id, v.title, v.channel_id, COALESCE(c.name, v.channel_name) AS channel_name, v.published_at, v.duration_s, v.view_count,
-             COALESCE(v.kind, 'video') AS kind, c.avatar_url, h.position_s, h.duration_s AS h_duration_s, h.last_watched_at, h.watch_count
+             COALESCE(v.kind, 'video') AS kind, c.avatar_url, h.position_s, h.duration_s AS h_duration_s, h.last_watched_at, h.watch_count, v.ai
       FROM watch_history h
       LEFT JOIN videos v ON v.id = h.video_id
       LEFT JOIN channels c ON c.id = v.channel_id
@@ -258,7 +264,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     const [p] = await sql`SELECT id::text, title, description, special, created_at AS "createdAt", updated_at AS "updatedAt" FROM playlists WHERE id = ${pid}`;
     const rows = await sql<VideoRow[]>`
       SELECT i.video_id AS id, v.title, v.channel_id, COALESCE(c.name, v.channel_name) AS channel_name, v.published_at, v.duration_s, v.view_count,
-             COALESCE(v.kind, 'video') AS kind, c.avatar_url, h.position_s, h.duration_s AS h_duration_s
+             COALESCE(v.kind, 'video') AS kind, c.avatar_url, h.position_s, h.duration_s AS h_duration_s, v.ai
       FROM playlist_items i
       LEFT JOIN videos v ON v.id = i.video_id
       LEFT JOIN channels c ON c.id = v.channel_id

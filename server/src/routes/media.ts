@@ -12,7 +12,8 @@ import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { getComments, getReplies, getVideoDetails } from '../yt/info.js';
-import { attachProgress, filterKinds, rememberAvatars, rememberVideos } from '../library.js';
+import { storeAi } from '../yt/ai.js';
+import { attachProgress, filterAi, filterKinds, rememberAvatars, rememberVideos } from '../library.js';
 
 const VIDEO_ID = z.string().regex(/^[\w-]{11}$/);
 const VP_HOST = /^[\w-]+(\.[\w-]+)*\.googlevideo\.com$/;
@@ -103,7 +104,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
     const d = await getVideoDetails(id);
-    const related = await attachProgress(user.id, filterKinds(user.settings, d.related.map((r) => ({ ...r }))));
+    const related = filterAi(user.settings, await attachProgress(user.id, filterKinds(user.settings, d.related.map((r) => ({ ...r })))));
     void rememberAvatars(related).catch(() => {});
     const [hist] = await sql<{ position_s: number; duration_s: number | null }[]>`
       SELECT position_s, duration_s FROM watch_history WHERE user_id = ${user.id} AND video_id = ${id}`;
@@ -113,7 +114,9 @@ export async function mediaRoutes(app: FastifyInstance) {
     const saved = await sql<{ special: string | null; id: string }[]>`
       SELECT p.special, p.id::text FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id
       WHERE p.user_id = ${user.id} AND i.video_id = ${id}`;
-    void rememberVideos([{ id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, kind: d.isLive ? 'live' : undefined }]).catch(() => {});
+    void rememberVideos([{ id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, kind: d.isLive ? 'live' : undefined }])
+      .then(() => storeAi(id, !!d.aiLabel))
+      .catch(() => {});
     return {
       ...d,
       related,

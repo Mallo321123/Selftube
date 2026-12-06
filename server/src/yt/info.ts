@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { TtlCache } from '../util/cache.js';
 import { yt } from './client.js';
+import { aiFromVideoInfo } from './ai.js';
 import { normalizeList, proxImg, txt, type FeedItem, type VideoItem } from './normalize.js';
 
 export interface Chapter { title: string; start: number }
@@ -26,6 +27,8 @@ export interface VideoDetails {
   chapters: Chapter[];
   captions: CaptionTrack[];
   related: FeedItem[];
+  /** YouTube's "Made with AI" disclosure, if the creator set it. */
+  aiLabel?: { header: string; body: string };
 }
 
 export interface Paged<T> { items: T[]; continuation?: string }
@@ -94,6 +97,7 @@ export function getVideoDetails(id: string): Promise<VideoDetails> {
       auto: c.kind === 'asr' || c.vss_id?.startsWith('a.'),
     }));
     const related = normalizeList(info.watch_next_feed ?? []);
+    const ai = aiFromVideoInfo(info);
     return {
       id,
       title: txt(pi?.title) ?? bi.title ?? '',
@@ -114,6 +118,7 @@ export function getVideoDetails(id: string): Promise<VideoDetails> {
       chapters,
       captions,
       related,
+      aiLabel: ai.ai ? { header: ai.header || 'Mit KI erstellt', body: ai.body ?? '' } : undefined,
     };
   });
 }

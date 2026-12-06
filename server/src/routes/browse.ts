@@ -2,15 +2,17 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser } from '../auth.js';
-import { attachProgress, filterKinds, rememberAvatars } from '../library.js';
+import { attachProgress, filterAi, filterKinds, rememberAvatars } from '../library.js';
+import type { Settings } from '../settings.js';
 import { ensureChannels, enrichChannel } from '../yt/feeds.js';
 import type { FeedItem } from '../yt/normalize.js';
 import { letterAvatarSvg } from '../util/thumbs.js';
 import { getChannel, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
 
-async function withProgress(userId: number, items: FeedItem[]) {
+async function withProgress(userId: number, items: FeedItem[], filter?: Settings) {
   void rememberAvatars(items).catch(() => {});
-  return attachProgress(userId, items);
+  const out = await attachProgress(userId, items);
+  return filter ? filterAi(filter, out) : out;
 }
 
 // On-demand avatar lookup for channels we only know by ID (history, playlists).
@@ -72,7 +74,7 @@ export async function browseRoutes(app: FastifyInstance) {
     if (q.date) filters.upload_date = q.date;
     if (q.duration) filters.duration = q.duration;
     const res = await search(q.q, filters);
-    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items)) };
+    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items), user.settings) };
   });
 
   app.get('/api/search/suggestions', async (req) => {
@@ -87,7 +89,7 @@ export async function browseRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     const { t, kind } = z.object({ t: z.string(), kind: z.enum(['search', 'videos', 'playlists', 'playlist']) }).parse(req.query);
     const res = await nextPage(t, pickers[kind]);
-    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items)) };
+    return { ...res, items: await withProgress(user.id, filterKinds(user.settings, res.items), user.settings) };
   });
 
   app.get('/api/channels/:id/avatar', async (req, reply) => {
@@ -115,7 +117,7 @@ export async function browseRoutes(app: FastifyInstance) {
     const { id, tab } = z.object({ id: z.string(), tab: z.enum(['videos', 'shorts', 'streams', 'playlists']) }).parse(req.params);
     const channelId = await resolveChannelId(id);
     const res = await getChannelTab(channelId, tab as ChannelTab);
-    return { ...res, items: await withProgress(user.id, res.items) };
+    return { ...res, items: await withProgress(user.id, res.items, user.settings) };
   });
 
   app.get('/api/yt-playlists/:id', async (req) => {

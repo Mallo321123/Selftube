@@ -112,6 +112,7 @@ function ShortPlayer({ v, active, muted, setMuted }: { v: VideoItem; active: boo
             {d?.channelName ?? v.channelName}
           </Link>
           <div className="t">{d?.title ?? v.title}</div>
+          {(d?.aiLabel || v.ai) && <span className="ai-chip label short-ai">{d?.aiLabel?.header ?? 'KI'}</span>}
         </div>
         <div className="short-progress">
           <div style={{ width: `${progress * 100}%` }} />

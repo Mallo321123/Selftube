@@ -125,6 +125,12 @@ function ContentSettings() {
       <Row label="Gesehene Videos im Abo-Feed ausblenden">
         <Switch on={c.hideWatched} onChange={(v) => set('content', { hideWatched: v })} />
       </Row>
+      <Row
+        label="KI-generierte Inhalte ausblenden"
+        hint="Nutzt YouTubes Kennzeichnung „Mit KI erstellt“ und eindeutige Hinweise im Titel (#aiart, „KI-generiert“ …). Neue Videos werden im Hintergrund geprüft, einzelne können anfangs noch durchrutschen."
+      >
+        <Switch on={c.hideAi} onChange={(v) => set('content', { hideAi: v })} />
+      </Row>
       <Row label="Empfehlungen auf der Startseite" hint="Ähnliche Videos zu deinem Verlauf – berechnet auf deinem Server, ohne Google-Konto">
         <Switch on={c.relatedFromHistory} onChange={(v) => set('content', { relatedFromHistory: v })} />
       </Row>

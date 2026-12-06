@@ -8,6 +8,7 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 - **Voller Takeout-Import:** Abos, Wiedergabeverlauf (JSON oder HTML), Playlists, „Später ansehen“ und „Mag ich“. Funktioniert auch mit deutschen und anderssprachigen Exporten.
 - **SponsorBlock:** Pro Kategorie einstellbar (automatisch überspringen, Button, nur anzeigen, aus). Die Abfrage läuft k-anonym über ein Hash-Präfix.
 - **Alle Formate:** Videos, Shorts (vertikaler Feed) und Livestreams. Jedes Format lässt sich einzeln ausblenden.
+- **KI-Kennzeichnung:** Videos mit YouTubes Label „Mit KI erstellt“ bekommen einen KI-Chip, auf der Videoseite steht YouTubes Hinweistext. Optional blendet Selftube KI-Inhalte überall aus (Feeds, Suche, Kanäle, ähnliche Videos). Weil YouTube das Label nur auf der Videoseite liefert, prüft ein Hintergrundjob neue Videos einzeln (eine Anfrage alle 1,5 s, nur wenn jemand den Filter nutzt). Zusätzlich zählen eindeutige Titel-Hinweise wie `#aiart` oder „KI-generiert“.
 - **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
 - **Optionales Google-Konto pro Benutzer:** nur zum Liken und Kommentieren über die offizielle YouTube Data API.
 - **PWA:** lässt sich auf Handy und Desktop wie eine App installieren.
