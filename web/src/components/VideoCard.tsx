@@ -6,7 +6,7 @@ import { formatDuration, publishedLabel, shortThumb, thumb, viewsLabel } from '.
 import { Icon } from './Icon';
 import { Avatar, Menu, useToast } from './ui';
 import { SaveDialog } from './SaveDialog';
-import { useChannelBlock } from '../lib/blocked';
+import { useChannelBlock, useHideVideo } from '../lib/blocked';
 
 export const videoHref = (v: VideoItem, list?: string) => (v.kind === 'short' ? `/shorts/${v.id}` : `/watch?v=${v.id}${list ? `&list=${list}` : ''}`);
 const channelHref = (id?: string) => (id ? `/channel/${id}` : undefined);
@@ -55,12 +55,13 @@ function Thumb({ v, q = 'hq' }: { v: VideoItem; q?: 'mq' | 'hq' }) {
   );
 }
 
-export function VideoMenuButton({ v, extra }: { v: VideoItem; extra?: (close: () => void) => ReactNode }) {
+export function VideoMenuButton({ v, suggested, extra }: { v: VideoItem; /** offers "Nicht interessiert" */ suggested?: boolean; extra?: (close: () => void) => ReactNode }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
   const { block } = useChannelBlock();
+  const { hide, unhide } = useHideVideo();
   const close = () => setAnchor(null);
   return (
     <>
@@ -104,6 +105,21 @@ export function VideoMenuButton({ v, extra }: { v: VideoItem; extra?: (close: ()
           >
             <Icon name="share" /> Link kopieren
           </button>
+          {suggested && (
+            <button
+              onClick={async () => {
+                close();
+                try {
+                  await hide(v.id, v.channelId);
+                  toast('Video ausgeblendet', { label: 'Rückgängig', onClick: () => void unhide(v.id) });
+                } catch (e: any) {
+                  toast(e.message);
+                }
+              }}
+            >
+              <Icon name="dislike" /> Nicht interessiert
+            </button>
+          )}
           {v.channelId && (
             <button
               onClick={async () => {
@@ -181,7 +197,7 @@ export const VideoCard = memo(function VideoCard({ v, hideChannel, list }: { v: 
             </div>
           </div>
         </div>
-        <VideoMenuButton v={v} />
+        <VideoMenuButton v={v} suggested={!hideChannel} />
       </div>
     </div>
   );
@@ -236,7 +252,7 @@ export const CompactVideo = memo(function CompactVideo({ v }: { v: VideoItem }) 
           </div>
         </div>
       </div>
-      <VideoMenuButton v={v} />
+      <VideoMenuButton v={v} suggested />
     </div>
   );
 });

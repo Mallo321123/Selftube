@@ -18,7 +18,7 @@ import { videoDetails } from '../archive/meta.js';
 import { exists, filePath } from '../archive/store.js';
 import { storeAi } from '../yt/ai.js';
 import { applyDeArrow, getBranding, getVotes } from '../yt/community.js';
-import { attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, rememberAvatars, rememberVideos } from '../library.js';
+import { attachProgress, blockedChannels, dropBlocked, dropHidden, filterAi, filterKinds, rememberAvatars, rememberVideos } from '../library.js';
 
 const VIDEO_ID = z.string().regex(/^[\w-]{11}$/);
 const VP_HOST = /^[\w-]+(\.[\w-]+)*\.googlevideo\.com$/;
@@ -101,7 +101,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     const d = await videoDetails(user.id, id);
     const related = await applyDeArrow(
       user.settings,
-      filterAi(user.settings, await attachProgress(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r })))))),
+      filterAi(user.settings, await attachProgress(user.id, await dropHidden(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r }))))))),
     );
     const branding = user.settings.extras.dearrowTitles ? await Promise.race([getBranding(id), new Promise<{ title?: string }>((r) => setTimeout(() => r({}), 1500))]) : {};
     void rememberAvatars(related).catch(() => {});

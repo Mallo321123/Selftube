@@ -11,6 +11,26 @@ export interface BlockedChannel {
 // Everything that shows suggestions has to be refetched after a change.
 const AFFECTED = ['home', 'feed', 'feed-shorts', 'search', 'video', 'channel', 'blocked-channels'];
 
+/** "Nicht interessiert": hides a single video from suggestions. */
+export function useHideVideo() {
+  const qc = useQueryClient();
+  const refresh = () => ['home', 'feed', 'feed-shorts', 'video', 'hidden-videos'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+  return {
+    hide: async (videoId: string, channelId?: string) => {
+      await api('/api/hidden-videos', { method: 'POST', body: { videoId, channelId } });
+      refresh();
+    },
+    unhide: async (videoId: string) => {
+      await api(`/api/hidden-videos/${videoId}`, { method: 'DELETE' });
+      refresh();
+    },
+    reset: async () => {
+      await api('/api/hidden-videos', { method: 'DELETE' });
+      refresh();
+    },
+  };
+}
+
 /** Block/unblock a channel ("Kanal nicht empfehlen"). */
 export function useChannelBlock() {
   const qc = useQueryClient();

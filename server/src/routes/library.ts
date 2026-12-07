@@ -3,10 +3,9 @@ import { z } from 'zod';
 import { sql } from '../db.js';
 import { requireUser, type AuthUser } from '../auth.js';
 import { settingsSchema } from '../settings.js';
-import { allowedKinds, attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, invalidateBlocked, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
+import { allowedKinds, attachProgress, blockedChannels, dropBlocked, dropHidden, filterAi, filterKinds, invalidateBlocked, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
 import { ensureChannels, refreshChannel, enrichChannel } from '../yt/feeds.js';
-import { getVideoDetails } from '../yt/info.js';
-import { TtlCache } from '../util/cache.js';
+import { forgetRecommendations, recommendations } from '../recommend.js';
 import { applyDeArrow } from '../yt/community.js';
 import type { VideoItem, VideoKind } from '../yt/normalize.js';
 
@@ -37,6 +36,7 @@ async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: st
       ${opts.hideWatched ? sql`AND (h.video_id IS NULL OR (h.position_s >= 1 AND h.position_s < COALESCE(h.duration_s, v.duration_s, 1e9) * 0.9))` : sql``}
       ${opts.hideAi ? sql`AND v.ai IS NOT TRUE` : sql``}
       AND NOT EXISTS (SELECT 1 FROM blocked_channels b WHERE b.user_id = ${user.id} AND b.channel_id = v.channel_id)
+      AND NOT EXISTS (SELECT 1 FROM hidden_videos hv WHERE hv.user_id = ${user.id} AND hv.video_id = v.id)
     ORDER BY v.published_at DESC
     LIMIT ${opts.limit}`;
   return rows.map(rowToItem);
@@ -44,33 +44,6 @@ async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: st
 
 // The label is filtered in SQL; title hints afterwards (so paging by date stays intact).
 const dropAi = (on: boolean, items: VideoItem[]) => (on ? items.filter((i) => !i.ai) : items);
-
-const recCache = new TtlCache<VideoItem[]>(500, 60 * 60_000);
-
-/** "Recommendations" without Google: related videos of what you watched recently. */
-async function recommendations(user: AuthUser): Promise<VideoItem[]> {
-  return recCache.wrap(String(user.id), async () => {
-    const recent = await sql<{ video_id: string }[]>`
-      SELECT h.video_id FROM watch_history h LEFT JOIN videos v ON v.id = h.video_id
-      WHERE h.user_id = ${user.id} AND COALESCE(v.kind, 'video') = 'video'
-      ORDER BY h.last_watched_at DESC LIMIT 6`;
-    const lists = await Promise.allSettled(recent.map((r) => getVideoDetails(r.video_id)));
-    const out: VideoItem[] = [];
-    const seen = new Set<string>(recent.map((r) => r.video_id));
-    // round-robin so one video doesn't dominate
-    const related = lists.map((l) => (l.status === 'fulfilled' ? l.value.related.filter((i) => i.type === 'video') as VideoItem[] : []));
-    for (let i = 0; i < 20; i++) {
-      for (const list of related) {
-        const item = list[i];
-        if (item && !seen.has(item.id)) {
-          seen.add(item.id);
-          out.push({ ...item });
-        }
-      }
-    }
-    return out;
-  });
-}
 
 export async function libraryRoutes(app: FastifyInstance) {
   // ---------- settings ----------
@@ -102,12 +75,12 @@ export async function libraryRoutes(app: FastifyInstance) {
     const [subsRaw, shortsRaw, recs] = await Promise.all([
       longKinds.length ? feedQuery(user, { kinds: longKinds, limit: 36, hideWatched: true, hideAi: s.content.hideAi }) : Promise.resolve([]),
       s.content.showShorts ? feedQuery(user, { kinds: ['short'], limit: 12, hideWatched: false, hideAi: s.content.hideAi }) : Promise.resolve([]),
-      s.content.relatedFromHistory ? recommendations(user).catch(() => []) : Promise.resolve([]),
+      s.content.relatedFromHistory ? recommendations(user.id).catch(() => []) : Promise.resolve([]),
     ]);
     const subs = dropAi(s.content.hideAi, subsRaw);
     const shorts = dropAi(s.content.hideAi, shortsRaw);
     const blocked = await blockedChannels(user.id);
-    const recItems = filterAi(s, await attachProgress(user.id, dropBlocked(blocked, filterKinds(s, recs)))).filter((i) => !isWatched(i));
+    const recItems = filterAi(s, await attachProgress(user.id, await dropHidden(user.id, dropBlocked(blocked, filterKinds(s, recs))))).filter((i) => !isWatched(i));
     void rememberAvatars(recItems).catch(() => {});
     // interleave: 2 subscription videos, 1 recommendation
     const items: VideoItem[] = [];
@@ -149,6 +122,37 @@ export async function libraryRoutes(app: FastifyInstance) {
     const id = CHANNEL_ID.parse((req.params as any).id);
     await sql`DELETE FROM blocked_channels WHERE user_id = ${user.id} AND channel_id = ${id}`;
     invalidateBlocked(user.id);
+    return { ok: true };
+  });
+
+  // ---------- "not interested" ----------
+  app.get('/api/hidden-videos', async (req) => {
+    const user = requireUser(req);
+    const [r] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM hidden_videos WHERE user_id = ${user.id}`;
+    return r;
+  });
+
+  app.post('/api/hidden-videos', async (req) => {
+    const user = requireUser(req);
+    const b = z.object({ videoId: VIDEO_ID, channelId: CHANNEL_ID.optional() }).parse(req.body);
+    await sql`
+      INSERT INTO hidden_videos (user_id, video_id, channel_id)
+      VALUES (${user.id}, ${b.videoId}, COALESCE(${b.channelId ?? null}, (SELECT channel_id FROM videos WHERE id = ${b.videoId})))
+      ON CONFLICT DO NOTHING`;
+    return { ok: true };
+  });
+
+  app.delete('/api/hidden-videos/:id', async (req) => {
+    const user = requireUser(req);
+    const id = VIDEO_ID.parse((req.params as any).id);
+    await sql`DELETE FROM hidden_videos WHERE user_id = ${user.id} AND video_id = ${id}`;
+    return { ok: true };
+  });
+
+  app.delete('/api/hidden-videos', async (req) => {
+    const user = requireUser(req);
+    await sql`DELETE FROM hidden_videos WHERE user_id = ${user.id}`;
+    forgetRecommendations(user.id);
     return { ok: true };
   });
 
@@ -252,7 +256,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     await sql`DELETE FROM watch_history WHERE user_id = ${user.id}`;
     await sql`DELETE FROM watch_time WHERE user_id = ${user.id}`;
-    recCache.delete(String(user.id));
+    forgetRecommendations(user.id);
     return { ok: true };
   });
 

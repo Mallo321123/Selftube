@@ -5,16 +5,35 @@ import { api, type Settings as S } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Icon, type IconName } from '../components/Icon';
 import { Avatar, Switch, useDocumentTitle, useToast } from '../components/ui';
-import { useChannelBlock, type BlockedChannel } from '../lib/blocked';
+import { useChannelBlock, useHideVideo, type BlockedChannel } from '../lib/blocked';
 import { SB_COLORS, SB_LABELS } from '../components/Player';
 import { formatBytes } from '../lib/format';
 
 function BlockedChannels() {
   const list = useQuery({ queryKey: ['blocked-channels'], queryFn: () => api<BlockedChannel[]>('/api/blocked-channels') });
   const { unblock } = useChannelBlock();
+  const hidden = useQuery({ queryKey: ['hidden-videos'], queryFn: () => api<{ count: number }>('/api/hidden-videos') });
+  const { reset } = useHideVideo();
   const toast = useToast();
   return (
     <>
+      {!!hidden.data?.count && (
+        <div className="set-row">
+          <div>
+            <div className="lbl">Ausgeblendete Videos</div>
+            <div className="hint">{hidden.data.count} {hidden.data.count === 1 ? 'Video ist' : 'Videos sind'} als „Nicht interessiert“ markiert</div>
+          </div>
+          <button
+            className="pill"
+            onClick={async () => {
+              await reset();
+              toast('Ausgeblendete Videos werden wieder vorgeschlagen');
+            }}
+          >
+            Zurücksetzen
+          </button>
+        </div>
+      )}
       <h3 style={{ marginTop: 28 }}>Blockierte Kanäle</h3>
       <p className="muted" style={{ marginTop: 0 }}>
         Videos dieser Kanäle tauchen nicht mehr auf der Startseite, im Abo-Feed, bei Shorts, in der Suche und bei ähnlichen Videos auf. Blockieren kannst du über das
@@ -166,7 +185,7 @@ function ContentSettings() {
       >
         <Switch on={c.hideAi} onChange={(v) => set('content', { hideAi: v })} />
       </Row>
-      <Row label="Empfehlungen auf der Startseite" hint="Ähnliche Videos zu deinem Verlauf – berechnet auf deinem Server, ohne Google-Konto">
+      <Row label="Empfehlungen auf der Startseite" hint="Ähnliche Videos zu dem, was du wirklich angesehen hast – berechnet auf deinem Server, ohne Google-Konto">
         <Switch on={c.relatedFromHistory} onChange={(v) => set('content', { relatedFromHistory: v })} />
       </Row>
       <BlockedChannels />

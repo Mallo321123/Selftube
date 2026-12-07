@@ -201,3 +201,12 @@ export function dropBlocked<T extends FeedItem>(b: Blocked, items: T[]): T[] {
     return true;
   });
 }
+
+/** Removes videos the user marked as "not interested". */
+export async function dropHidden<T extends FeedItem>(userId: number, items: T[]): Promise<T[]> {
+  const ids = items.filter((i) => i.type === 'video').map((i) => i.id);
+  if (ids.length === 0) return items;
+  const rows = await sql<{ video_id: string }[]>`SELECT video_id FROM hidden_videos WHERE user_id = ${userId} AND video_id = ANY(${ids})`;
+  const hidden = new Set(rows.map((r) => r.video_id));
+  return items.filter((i) => i.type !== 'video' || !hidden.has(i.id));
+}
