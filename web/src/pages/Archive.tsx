@@ -101,7 +101,7 @@ export function Archive() {
                     <div style={{ width: `${i.progress * 100}%` }} />
                   </div>
                 )}
-                {i.error && <div className="error" style={{ marginTop: 6, fontSize: 13 }}>{i.error}</div>}
+                {i.error && <div className={i.status === 'error' ? 'error' : 'muted'} style={{ marginTop: 6, fontSize: 13 }}>{i.error}</div>}
               </div>
               <div className="archive-actions">
                 {i.status === 'error' && (

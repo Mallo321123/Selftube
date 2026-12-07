@@ -417,6 +417,7 @@ export function Watch() {
       <h1 className="watch-title" title={d.originalTitle ? `Original: ${d.originalTitle}` : undefined}>
         {d.title}
       </h1>
+      {d.offline && <div className="offline-note">Aus deinem Archiv – auf YouTube ist dieses Video gerade nicht erreichbar.</div>}
       <div className="watch-actions">
         <div className="owner">
           <Link to={d.channelId ? `/channel/${d.channelId}` : '#'}>

@@ -8,11 +8,13 @@
 // A file without any reference is deleted by the cleanup.
 
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, rename, rm, stat, statfs, unlink } from 'node:fs/promises';
+import { access, mkdir, readdir, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sql } from '../db.js';
 import { config } from '../config.js';
 import { getStreams, ytdlpBaseArgs } from '../yt/streams.js';
+import { isBotWall, rotateVpn, vpnEnabled, waitForRotation } from '../yt/vpn.js';
+import { cleanupMeta, completeMeta, saveMeta } from './meta.js';
 
 export const QUALITIES = ['2160', '1440', '1080', '720', '480', '360', '240', '144', 'audio'] as const;
 export type Quality = (typeof QUALITIES)[number];
@@ -44,6 +46,8 @@ export class QuotaError extends Error {
   statusCode = 413;
 }
 
+const unavailable = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
+
 const MB = 1024 * 1024;
 const dir = () => path.resolve(config.archive.dir);
 export const filePath = (name: string) => path.join(dir(), path.basename(name));
@@ -60,8 +64,8 @@ export async function setDefaultQuotaMb(mb: number): Promise<void> {
 }
 
 /** Bytes a user's archive occupies (queued files with their estimate) and the quota. */
-export async function usage(userId: number): Promise<{ used: number; quota: number; custom: boolean }> {
-  const [r] = await sql<{ used: number; quota_mb: number | null }[]>`
+export async function usage(userId: number, q: typeof sql = sql): Promise<{ used: number; quota: number; custom: boolean }> {
+  const [r] = await q<{ used: number; quota_mb: number | null }[]>`
     SELECT coalesce((SELECT sum(f.size_bytes) FROM archive_items i JOIN archive_files f ON f.id = i.file_id
                       WHERE i.user_id = ${userId} AND f.status <> 'error'), 0)::float8 AS used,
            (SELECT archive_quota_mb FROM users WHERE id = ${userId}) AS quota_mb`;
@@ -69,8 +73,20 @@ export async function usage(userId: number): Promise<{ used: number; quota: numb
   return { used: r.used, quota: mb * MB, custom: r.quota_mb != null };
 }
 
-/** Rough size from the bitrates YouTube reports (0 if unknown). */
-export async function estimateSize(videoId: string, quality: Quality): Promise<number> {
+// Typical bitrates (kbit/s incl. audio), for when YouTube doesn't tell us
+const TYPICAL_KBPS: Record<Quality, number> = { '2160': 14000, '1440': 8000, '1080': 3000, '720': 1700, '480': 900, '360': 600, '240': 400, '144': 250, audio: 130 };
+
+/** Never 0, otherwise videos of unknown size would slip past the quota. */
+export function typicalSize(quality: Quality, durationS?: number | null): number {
+  return Math.round(((durationS || 600) * TYPICAL_KBPS[quality] * 1000) / 8);
+}
+
+/** Rough size from the bitrates YouTube reports, else from typical bitrates. */
+export async function estimateSize(videoId: string, quality: Quality, durationS?: number | null): Promise<number> {
+  return (await reportedSize(videoId, quality)) || typicalSize(quality, durationS);
+}
+
+async function reportedSize(videoId: string, quality: Quality): Promise<number> {
   try {
     const s = await getStreams(videoId);
     const dur = s.durationS || 0;
@@ -87,6 +103,18 @@ export async function estimateSize(videoId: string, quality: Quality): Promise<n
 
 // ---------- queueing ----------
 
+type Sql = typeof sql;
+
+/** Transaction that serializes one user's requests, so parallel ones can't slip past the limits together. */
+async function perUser(userId: number, fn: (tx: Sql) => Promise<ArchiveFile>): Promise<ArchiveFile> {
+  const f = await sql.begin(async (t) => {
+    await t`SELECT 1 FROM users WHERE id = ${userId} FOR UPDATE`;
+    return fn(t as unknown as Sql);
+  });
+  kick();
+  return f as ArchiveFile;
+}
+
 export interface VideoMeta {
   title?: string;
   channelId?: string;
@@ -95,7 +123,7 @@ export interface VideoMeta {
 }
 
 /** Finds or creates the file row for (video, quality). Failed files are queued again. */
-async function ensureFile(videoId: string, quality: Quality, meta: VideoMeta, estimate: number): Promise<ArchiveFile> {
+async function ensureFile(sql: Sql, videoId: string, quality: Quality, meta: VideoMeta, estimate: number): Promise<ArchiveFile> {
   const [known] = await sql<{ title: string | null; channel_id: string | null; channel_name: string | null; duration_s: number | null }[]>`
     SELECT title, channel_id, channel_name, duration_s FROM videos WHERE id = ${videoId}`;
   const m = {
@@ -111,49 +139,144 @@ async function ensureFile(videoId: string, quality: Quality, meta: VideoMeta, es
       status = CASE WHEN f.status = 'error' THEN 'queued' ELSE f.status END,
       error = CASE WHEN f.status = 'error' THEN NULL ELSE f.error END,
       progress = CASE WHEN f.status = 'error' THEN 0 ELSE f.progress END,
+      attempts = CASE WHEN f.status = 'error' THEN 0 ELSE f.attempts END,
+      retry_at = NULL,
       size_bytes = CASE WHEN f.status = 'done' THEN f.size_bytes ELSE greatest(EXCLUDED.size_bytes, f.size_bytes) END,
       title = coalesce(f.title, EXCLUDED.title),
       channel_id = coalesce(f.channel_id, EXCLUDED.channel_id),
       channel_name = coalesce(f.channel_name, EXCLUDED.channel_name),
       duration_s = coalesce(f.duration_s, EXCLUDED.duration_s)
     RETURNING ${FILE_COLS}`;
-  kick();
   return f;
 }
 
 /** Adds a video to the user's archive (quota checked against the size estimate). */
 export async function addToArchive(userId: number, videoId: string, quality: Quality, meta: VideoMeta): Promise<ArchiveFile> {
-  const [existing] = await sql<{ size: number; status: string; mine: boolean }[]>`
-    SELECT f.size_bytes::float8 AS size, f.status,
-      EXISTS (SELECT 1 FROM archive_items i WHERE i.file_id = f.id AND i.user_id = ${userId}) AS mine
-    FROM archive_files f WHERE f.video_id = ${videoId} AND f.quality = ${quality}`;
-  let estimate = 0;
-  if (!existing?.mine) {
-    estimate = existing?.status === 'done' ? existing.size : await estimateSize(videoId, quality);
-    const u = await usage(userId);
-    if (u.quota <= 0) throw new QuotaError('Für dein Konto ist kein Archiv-Speicher freigegeben');
-    if (u.used + estimate > u.quota) {
-      throw new QuotaError(`Kontingent reicht nicht: ${fmt(u.used)} von ${fmt(u.quota)} belegt, das Video braucht etwa ${fmt(estimate)}`);
+  if (problem) throw unavailable(problem);
+  const estimate = await sizeOf(videoId, quality, meta);
+  return perUser(userId, async (tx) => {
+    const [mine] = await tx<{ status: string }[]>`
+      SELECT f.status FROM archive_items i JOIN archive_files f ON f.id = i.file_id
+      WHERE i.user_id = ${userId} AND f.video_id = ${videoId} AND f.quality = ${quality}`;
+    // failed entries don't count in usage(), so a retry is checked again
+    if (!mine || mine.status === 'error') {
+      const u = await usage(userId, tx);
+      if (u.quota <= 0) throw new QuotaError('Für dein Konto ist kein Archiv-Speicher freigegeben');
+      if (u.used + estimate.bytes > u.quota) {
+        throw new QuotaError(`Kontingent reicht nicht: ${fmt(u.used)} von ${fmt(u.quota)} belegt, das Video braucht etwa ${fmt(estimate.bytes)}`);
+      }
+      if (!estimate.onDisk) await requireSpace(estimate.bytes);
     }
-  }
-  const f = await ensureFile(videoId, quality, meta, estimate);
-  await sql`INSERT INTO archive_items (user_id, file_id) VALUES (${userId}, ${f.id}) ON CONFLICT DO NOTHING`;
-  return f;
+    const f = await ensureFile(tx, videoId, quality, meta, estimate.bytes);
+    await tx`INSERT INTO archive_items (user_id, file_id) VALUES (${userId}, ${f.id}) ON CONFLICT DO NOTHING`;
+    return f;
+  });
 }
 
 /** Prepares a temporary download for the client. */
 export async function requestDownload(userId: number, videoId: string, quality: Quality, meta: VideoMeta): Promise<ArchiveFile> {
-  const [{ n }] = await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM archive_downloads d JOIN archive_files f ON f.id = d.file_id
-    WHERE d.user_id = ${userId} AND f.status IN ('queued', 'downloading')`;
-  if (n >= 3) throw Object.assign(new Error('Es laufen schon 3 Downloads – bitte warten, bis einer fertig ist'), { statusCode: 429 });
-  const f = await ensureFile(videoId, quality, meta, 0);
-  // queued downloads may wait a while; the keep time starts when the file is ready
-  const hours = f.status === 'done' ? config.archive.downloadKeepHours : 24 + config.archive.downloadKeepHours;
-  await sql`
-    INSERT INTO archive_downloads (user_id, file_id, expires_at) VALUES (${userId}, ${f.id}, now() + make_interval(hours => ${hours}))
-    ON CONFLICT (user_id, file_id) DO UPDATE SET expires_at = greatest(archive_downloads.expires_at, EXCLUDED.expires_at)`;
-  return f;
+  if (problem) throw unavailable(problem);
+  const estimate = await sizeOf(videoId, quality, meta);
+  return perUser(userId, async (tx) => {
+    // other temporary files of this user (what is archived anyway needs no extra space)
+    const [o] = await tx<{ pending: number; bytes: number }[]>`
+      SELECT count(*) FILTER (WHERE f.status IN ('queued', 'downloading'))::int AS pending,
+             coalesce(sum(f.size_bytes) FILTER (WHERE f.status <> 'error' AND NOT EXISTS (SELECT 1 FROM archive_items i WHERE i.file_id = f.id)), 0)::float8 AS bytes
+      FROM archive_downloads d JOIN archive_files f ON f.id = d.file_id
+      WHERE d.user_id = ${userId} AND d.expires_at > now() AND NOT (f.video_id = ${videoId} AND f.quality = ${quality})`;
+    if (!estimate.onDisk) {
+      if (o.pending >= 3) throw Object.assign(new Error('Es laufen schon 3 Downloads – bitte warten, bis einer fertig ist'), { statusCode: 429 });
+      const limit = config.archive.downloadLimitMb * MB;
+      if (o.bytes + estimate.bytes > limit) {
+        throw new QuotaError(`Download-Limit erreicht: ${fmt(o.bytes)} von ${fmt(limit)} liegen schon bereit, das Video braucht etwa ${fmt(estimate.bytes)}. Fertige Downloads werden nach ${config.archive.downloadKeepHours} Stunden gelöscht.`);
+      }
+      await requireSpace(estimate.bytes);
+    }
+    const f = await ensureFile(tx, videoId, quality, meta, estimate.bytes);
+    // queued downloads may wait a while; the keep time starts when the file is ready
+    const hours = f.status === 'done' ? config.archive.downloadKeepHours : 24 + config.archive.downloadKeepHours;
+    await tx`
+      INSERT INTO archive_downloads (user_id, file_id, expires_at) VALUES (${userId}, ${f.id}, now() + make_interval(hours => ${hours}))
+      ON CONFLICT (user_id, file_id) DO UPDATE SET expires_at = greatest(archive_downloads.expires_at, EXCLUDED.expires_at)`;
+    return f;
+  });
+}
+
+async function sizeOf(videoId: string, quality: Quality, meta: VideoMeta): Promise<{ bytes: number; onDisk: boolean }> {
+  const [f] = await sql<{ size: number }[]>`
+    SELECT size_bytes::float8 AS size FROM archive_files WHERE video_id = ${videoId} AND quality = ${quality} AND status = 'done'`;
+  if (f) return { bytes: f.size, onDisk: true };
+  let dur = meta.durationS;
+  if (!dur) dur = (await sql<{ duration_s: number | null }[]>`SELECT duration_s FROM videos WHERE id = ${videoId}`)[0]?.duration_s ?? undefined;
+  return { bytes: await estimateSize(videoId, quality, dur), onDisk: false };
+}
+
+// ---------- disk ----------
+
+async function freeBytes(): Promise<number | null> {
+  try {
+    const s = await statfs(dir());
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}
+
+const minFree = () => config.archive.minFreeMb * MB;
+
+/** Rejects a request that would eat into the reserve (counting what is already queued). */
+async function requireSpace(bytes: number): Promise<void> {
+  const free = await freeBytes();
+  if (free == null) return;
+  const [q] = await sql<{ bytes: number }[]>`SELECT coalesce(sum(size_bytes), 0)::float8 AS bytes FROM archive_files WHERE status IN ('queued', 'downloading')`;
+  if (free - q.bytes - bytes < minFree()) throw new QuotaError('Auf dem Server ist nicht genug Speicherplatz frei');
+}
+
+// A file in the archive directory that proves the right disk is mounted.
+// Without it, an unmounted disk would look like "all files are gone" and
+// everything would be downloaded again – onto the system disk.
+const MARKER = '.selftube-archive';
+let problem: string | null = null;
+
+async function checkDir(): Promise<void> {
+  const before = problem;
+  problem = await (async () => {
+    const marker = path.join(dir(), MARKER);
+    try {
+      await mkdir(path.join(dir(), '.tmp'), { recursive: true });
+    } catch (e: any) {
+      return `Archiv-Verzeichnis ist nicht beschreibbar (${e?.code ?? e})`;
+    }
+    if (await exists(marker)) return null;
+    const files = await sql<{ file_name: string }[]>`SELECT file_name FROM archive_files WHERE status = 'done' AND file_name IS NOT NULL`;
+    let found = files.length === 0;
+    for (const f of files) if (!found) found = await exists(filePath(f.file_name));
+    if (!found) return `Archiv-Verzeichnis ist leer, obwohl ${files.length} Dateien darin liegen sollten – ist der Datenträger eingebunden? Falls das so stimmt, dort eine Datei „${MARKER}“ anlegen.`;
+    try {
+      await writeFile(marker, 'Selftube archive – do not delete\n');
+      return null;
+    } catch (e: any) {
+      return `Archiv-Verzeichnis ist nicht beschreibbar (${e?.code ?? e})`;
+    }
+  })();
+  if (problem !== before) log(`archive: ${problem ?? 'Verzeichnis ist wieder in Ordnung'}`);
+}
+
+export const exists = (p: string) => access(p).then(() => true, () => false);
+
+/** Files that vanished from the disk are downloaded again. */
+async function reconcile(): Promise<void> {
+  if (problem) return;
+  const files = await sql<{ id: number; file_name: string }[]>`SELECT id::int, file_name FROM archive_files WHERE status = 'done' AND file_name IS NOT NULL`;
+  for (const f of files) {
+    try {
+      await stat(filePath(f.file_name));
+    } catch (e: any) {
+      if (e?.code !== 'ENOENT') continue;
+      log(`archive: ${f.file_name} is missing, downloading again`);
+      await sql`UPDATE archive_files SET status = 'queued', progress = 0, attempts = 0, retry_at = NULL WHERE id = ${f.id}`;
+    }
+  }
 }
 
 /** Removes the user's archive entry; the file goes once nobody needs it. */
@@ -174,29 +297,88 @@ export async function canRead(userId: number, fileId: number): Promise<ArchiveFi
 
 // ---------- worker ----------
 
-const running = new Map<number, ReturnType<typeof spawn>>();
+/** Running jobs; `stop` holds the reason when we ended one ourselves. */
+interface Slot {
+  proc?: ReturnType<typeof spawn>;
+  stop?: 'cancelled' | 'stalled' | 'space';
+}
+const running = new Map<number, Slot>();
 let timer: NodeJS.Timeout | null = null;
+let stopping = false;
 let log: (m: string) => void = () => {};
+
+const NO_SPACE = 'Wartet auf freien Speicherplatz';
+const STALL_MS = 15 * 60_000;
+/** Wait before the 2nd, 3rd … attempt, in minutes. */
+const RETRY_MIN = [1, 5, 20, 60];
+
+/** Errors that another attempt can't fix. */
+export function isPermanent(msg: string): boolean {
+  if (/try again later|requested format|not a bot/i.test(msg)) return false;
+  return /private video|video unavailable|not available|no longer available|has been (removed|terminated)|removed by|members[- ]only|join this channel|confirm your age|age[- ]restricted|copyright|premieres in|live event will|requires payment|unsupported url|keine Datei erzeugt/i.test(msg);
+}
+
+export function retryMinutes(failed: number): number | null {
+  return RETRY_MIN[failed - 1] ?? null;
+}
 
 function kick() {
   setImmediate(() => void pump().catch((e) => log(`archive: ${e?.message ?? e}`)));
 }
 
+function stopJob(id: number, reason: NonNullable<Slot['stop']>) {
+  const slot = running.get(id);
+  if (!slot || slot.stop) return;
+  slot.stop = reason;
+  const p = slot.proc;
+  p?.kill('SIGTERM');
+  if (p) setTimeout(() => p.exitCode === null && p.signalCode === null && p.kill('SIGKILL'), 10_000).unref();
+}
+
+let pumping = false;
+let pumpAgain = false;
+
 async function pump(): Promise<void> {
-  while (running.size < config.archive.concurrency) {
-    // client downloads first – someone is waiting for them
-    const [job] = await sql<ArchiveFile[]>`
-      UPDATE archive_files SET status = 'downloading', progress = 0
-      WHERE id = (
-        SELECT f.id FROM archive_files f WHERE f.status = 'queued'
-          AND (EXISTS (SELECT 1 FROM archive_items i WHERE i.file_id = f.id)
-            OR EXISTS (SELECT 1 FROM archive_downloads d WHERE d.file_id = f.id))
-        ORDER BY EXISTS (SELECT 1 FROM archive_downloads d WHERE d.file_id = f.id) DESC, f.created_at
-        LIMIT 1 FOR UPDATE SKIP LOCKED)
-      RETURNING id::int, video_id AS "videoId", quality`;
-    if (!job) return;
-    void runJob(job);
+  if (pumping) {
+    pumpAgain = true;
+    return;
   }
+  pumping = true;
+  try {
+    do {
+      pumpAgain = false;
+      while (!stopping && !problem && running.size < config.archive.concurrency) {
+        // client downloads first – someone is waiting for them
+        const [job] = await sql<(ArchiveFile & { attempts: number })[]>`
+          UPDATE archive_files SET status = 'downloading', progress = 0, error = NULL
+          WHERE id = (
+            SELECT f.id FROM archive_files f WHERE f.status = 'queued' AND (f.retry_at IS NULL OR f.retry_at <= now())
+              AND (EXISTS (SELECT 1 FROM archive_items i WHERE i.file_id = f.id)
+                OR EXISTS (SELECT 1 FROM archive_downloads d WHERE d.file_id = f.id))
+            ORDER BY EXISTS (SELECT 1 FROM archive_downloads d WHERE d.file_id = f.id) DESC, f.created_at
+            LIMIT 1 FOR UPDATE SKIP LOCKED)
+          RETURNING id::int, video_id AS "videoId", quality, size_bytes::float8 AS "sizeBytes", attempts`;
+        if (!job) break;
+        // merging video and audio needs the space twice for a moment
+        const need = job.sizeBytes * (job.quality === 'audio' ? 1 : 2);
+        const free = await freeBytes();
+        if (free != null && free - need < minFree()) {
+          await requeue(job.id, NO_SPACE, 10);
+          continue;
+        }
+        running.set(job.id, {});
+        void runJob(job);
+      }
+    } while (pumpAgain);
+  } finally {
+    pumping = false;
+  }
+}
+
+async function requeue(id: number, note: string, minutes: number) {
+  await sql`
+    UPDATE archive_files SET status = 'queued', progress = 0, error = ${note}, retry_at = now() + make_interval(mins => ${minutes})
+    WHERE id = ${id}`;
 }
 
 /** yt-dlp format selection for a quality. */
@@ -209,17 +391,25 @@ export function formatArgs(quality: Quality): string[] {
 
 const MIME: Record<string, string> = { mp4: 'video/mp4', m4a: 'audio/mp4', webm: 'video/webm', mkv: 'video/x-matroska', opus: 'audio/ogg', mp3: 'audio/mpeg' };
 
-async function runJob(job: { id: number; videoId: string; quality: Quality }): Promise<void> {
+async function runJob(job: { id: number; videoId: string; quality: Quality; attempts: number }): Promise<void> {
+  const slot = running.get(job.id)!;
   const tmp = path.join(dir(), '.tmp', String(job.id));
   try {
     await rm(tmp, { recursive: true, force: true });
     await mkdir(tmp, { recursive: true });
+    // the VPN restarts during a rotation – stream URLs are bound to the IP
+    await waitForRotation();
+    if (slot.stop || stopping) throw new Error('abgebrochen');
     const args = [
       ...ytdlpBaseArgs(),
       '--newline',
       '--no-mtime',
       '--no-part',
       '--embed-metadata',
+      '--socket-timeout',
+      '30',
+      '--match-filters',
+      '!is_live', // would never end
       // a bare command name is looked up in PATH by yt-dlp itself
       ...(config.archive.ffmpegPath.includes('/') ? ['--ffmpeg-location', config.archive.ffmpegPath] : []),
       '--progress-template',
@@ -239,9 +429,16 @@ async function runJob(job: { id: number; videoId: string; quality: Quality }): P
     let stderr = '';
     await new Promise<void>((resolve, reject) => {
       const p = spawn(config.ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      running.set(job.id, p);
+      slot.proc = p;
+      let lastOutput = Date.now();
+      const watch = setInterval(async () => {
+        if (Date.now() - lastOutput > STALL_MS) return stopJob(job.id, 'stalled');
+        const free = await freeBytes();
+        if (free != null && free < minFree() / 2) stopJob(job.id, 'space');
+      }, 10_000);
       let buf = '';
       p.stdout.on('data', (d) => {
+        lastOutput = Date.now();
         buf += d;
         let nl;
         while ((nl = buf.indexOf('\n')) >= 0) {
@@ -261,16 +458,19 @@ async function runJob(job: { id: number; videoId: string; quality: Quality }): P
         }
       });
       p.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)));
-      p.on('error', reject);
+      p.on('error', (e) => {
+        clearInterval(watch);
+        reject(e);
+      });
       p.on('close', (code, signal) => {
-        running.delete(job.id);
+        clearInterval(watch);
         if (code === 0) resolve();
         else reject(new Error(signal ? 'abgebrochen' : stderr.trim().split('\n').filter((l) => l.includes('ERROR')).pop() ?? stderr.trim().split('\n').pop() ?? `yt-dlp exit ${code}`));
       });
     });
     const out = (await readdir(tmp)).filter((n) => n.startsWith(job.videoId) && !n.endsWith('.part') && !n.includes('.f'));
     const pick = out.length ? out : await readdir(tmp);
-    if (!pick.length) throw new Error('yt-dlp hat keine Datei erzeugt');
+    if (!pick.length) throw new Error('yt-dlp hat keine Datei erzeugt (laufender Livestream?)');
     const name = pick.sort().pop()!;
     const ext = name.split('.').pop()!.toLowerCase();
     const final = `${job.videoId}.${job.quality}.${ext}`;
@@ -279,18 +479,46 @@ async function runJob(job: { id: number; videoId: string; quality: Quality }): P
     const height = job.quality === 'audio' ? null : await probeHeight(filePath(final));
     await sql`
       UPDATE archive_files SET status = 'done', progress = 1, file_name = ${final}, size_bytes = ${size},
-        mime = ${MIME[ext] ?? 'application/octet-stream'}, height = ${height}, error = NULL, finished_at = now()
+        mime = ${MIME[ext] ?? 'application/octet-stream'}, height = ${height}, error = NULL, attempts = 0, retry_at = NULL, finished_at = now()
       WHERE id = ${job.id}`;
     await sql`UPDATE archive_downloads SET expires_at = now() + make_interval(hours => ${config.archive.downloadKeepHours}) WHERE file_id = ${job.id}`;
     log(`archive: ${job.videoId} (${job.quality}) done, ${(size / MB).toFixed(1)} MB`);
+    const [{ keep }] = await sql<{ keep: boolean }[]>`SELECT EXISTS (SELECT 1 FROM archive_items WHERE file_id = ${job.id}) AS keep`;
+    if (keep) await saveMeta(job.videoId).catch((e) => log(`archive: offline copy of ${job.videoId} incomplete: ${e?.message ?? e}`));
   } catch (e: any) {
-    const msg = String(e?.message ?? e).replace(/^ERROR:\s*/, '').slice(0, 500);
-    await sql`UPDATE archive_files SET status = 'error', error = ${msg}, progress = 0 WHERE id = ${job.id}`.catch(() => {});
-    log(`archive: ${job.videoId} (${job.quality}) failed: ${msg}`);
+    // on shutdown the row stays "downloading" and is queued again at the next start
+    if (!stopping) await failed(job, slot, e).catch((err) => log(`archive: ${err?.message ?? err}`));
   } finally {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
+    running.delete(job.id);
     kick();
   }
+}
+
+/** Decides what happens to a job that didn't finish: wait, try again later, or give up. */
+async function failed(job: { id: number; videoId: string; quality: Quality; attempts: number }, slot: Slot, e: any): Promise<void> {
+  const [cur] = await sql<{ status: string }[]>`SELECT status FROM archive_files WHERE id = ${job.id}`;
+  if (cur?.status !== 'downloading') return; // the file is there, something after it failed
+  if (slot.stop === 'cancelled') {
+    await sql`UPDATE archive_files SET status = 'error', error = 'Abgebrochen', progress = 0 WHERE id = ${job.id}`;
+    return cleanup();
+  }
+  if (slot.stop === 'space' || e?.code === 'ENOSPC' || /no space left/i.test(String(e?.message))) {
+    log(`archive: ${job.videoId} (${job.quality}) paused, disk is full`);
+    return requeue(job.id, NO_SPACE, 30);
+  }
+  const msg = slot.stop === 'stalled' ? 'Download hing fest' : String(e?.message ?? e).replace(/^ERROR:\s*/, '').slice(0, 500);
+  const attempts = job.attempts + 1;
+  await sql`UPDATE archive_files SET attempts = ${attempts} WHERE id = ${job.id}`;
+  const wait = isPermanent(msg) ? null : retryMinutes(attempts);
+  if (wait == null) {
+    await sql`UPDATE archive_files SET status = 'error', error = ${msg}, progress = 0 WHERE id = ${job.id}`;
+    log(`archive: ${job.videoId} (${job.quality}) failed: ${msg}`);
+    return;
+  }
+  log(`archive: ${job.videoId} (${job.quality}) attempt ${attempts} failed, next in ${wait} min: ${msg}`);
+  await requeue(job.id, `Versuch ${attempts + 1} in ${wait} Min. – ${msg}`, wait);
+  if (isBotWall(msg) && vpnEnabled() && config.vpn.autoRotate) void rotateVpn('Bot-Prüfung bei einem Download');
 }
 
 /** Height of the video stream (ffprobe-free: read from ffmpeg's banner). */
@@ -319,42 +547,54 @@ export async function cleanup(): Promise<void> {
       AND f.status <> 'downloading'
     RETURNING id::int, file_name`;
   for (const o of orphans) if (o.file_name) await unlink(filePath(o.file_name)).catch(() => {});
+  await cleanupMeta();
   // a running download whose last reference was removed: stop it, the next cleanup deletes the row
   const stale = await sql<{ id: number }[]>`
     SELECT id::int FROM archive_files f WHERE f.status = 'downloading'
       AND NOT EXISTS (SELECT 1 FROM archive_items i WHERE i.file_id = f.id)
       AND NOT EXISTS (SELECT 1 FROM archive_downloads d WHERE d.file_id = f.id)`;
-  for (const s of stale) running.get(s.id)?.kill('SIGTERM');
+  for (const s of stale) stopJob(s.id, 'cancelled');
 }
 
-export async function diskInfo(): Promise<{ archiveBytes: number; files: number; free: number | null; total: number | null }> {
+export async function diskInfo(): Promise<{ archiveBytes: number; files: number; free: number | null; total: number | null; reserve: number; problem: string | null }> {
   const [r] = await sql<{ bytes: number; files: number }[]>`
     SELECT coalesce(sum(size_bytes) FILTER (WHERE status = 'done'), 0)::float8 AS bytes, count(*) FILTER (WHERE status = 'done')::int AS files FROM archive_files`;
   try {
     const s = await statfs(dir());
-    return { archiveBytes: r.bytes, files: r.files, free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+    return { archiveBytes: r.bytes, files: r.files, free: s.bavail * s.bsize, total: s.blocks * s.bsize, reserve: minFree(), problem };
   } catch {
-    return { archiveBytes: r.bytes, files: r.files, free: null, total: null };
+    return { archiveBytes: r.bytes, files: r.files, free: null, total: null, reserve: minFree(), problem };
   }
+}
+
+async function maintain(): Promise<void> {
+  await checkDir();
+  await cleanup();
+  await reconcile();
+  kick();
+  await completeMeta();
 }
 
 export async function startArchive(logger: (m: string) => void): Promise<void> {
   log = logger;
-  await mkdir(path.join(dir(), '.tmp'), { recursive: true });
   // downloads interrupted by a restart start over
   await sql`UPDATE archive_files SET status = 'queued', progress = 0 WHERE status = 'downloading'`;
+  await checkDir();
+  if (!problem) await rm(path.join(dir(), '.tmp'), { recursive: true, force: true }).catch(() => {});
+  const run = () => void maintain().catch((e) => log(`archive: ${e?.message ?? e}`));
+  run();
+  let minutes = 0;
   timer = setInterval(() => {
-    void cleanup().catch(() => {});
-    kick();
-  }, 10 * 60_000);
+    if (++minutes % 10 === 0) run();
+    else kick(); // retries become due
+  }, 60_000);
   timer.unref();
-  await cleanup().catch(() => {});
-  kick();
 }
 
 export function stopArchive(): void {
+  stopping = true;
   if (timer) clearInterval(timer);
-  for (const p of running.values()) p.kill('SIGTERM');
+  for (const s of running.values()) s.proc?.kill('SIGTERM');
 }
 
 function fmt(bytes: number): string {

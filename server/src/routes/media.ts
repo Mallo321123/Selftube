@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { request } from 'undici';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import { nearestAutoFrame, parseThumb, thumbFallbacks, thumbUrl, type ThumbRef } from '../util/thumbs.js';
+import { nearestAutoFrame, parseThumb, type ThumbRef } from '../util/thumbs.js';
 import { z } from 'zod';
 import { sql } from '../db.js';
 import { config } from '../config.js';
@@ -12,7 +12,10 @@ import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, configuredClients, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { potStatus } from '../yt/potoken.js';
-import { getComments, getReplies, getVideoDetails } from '../yt/info.js';
+import { getComments, getReplies } from '../yt/info.js';
+import { fetchCaption, fetchThumb, UA } from '../yt/assets.js';
+import { videoDetails } from '../archive/meta.js';
+import { exists, filePath } from '../archive/store.js';
 import { storeAi } from '../yt/ai.js';
 import { applyDeArrow, getBranding, getVotes } from '../yt/community.js';
 import { attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, rememberAvatars, rememberVideos } from '../library.js';
@@ -20,7 +23,6 @@ import { attachProgress, blockedChannels, dropBlocked, filterAi, filterKinds, re
 const VIDEO_ID = z.string().regex(/^[\w-]{11}$/);
 const VP_HOST = /^[\w-]+(\.[\w-]+)*\.googlevideo\.com$/;
 const IMG_HOST = /^(i\d?\.ytimg\.com|yt\d?\.ggpht\.com|yt\d?\.googleusercontent\.com|lh\d\.googleusercontent\.com)$/;
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 function streamErrorReply(reply: FastifyReply, e: unknown) {
   if (e instanceof StreamError) {
@@ -74,38 +76,29 @@ async function pipeUpstream(req: FastifyRequest, reply: FastifyReply, startUrl: 
  * (maxresdefault/oardefault are missing for many videos). Avoids bursts of 404s,
  * which reverse-proxy scanner protection would count as an attack.
  */
-async function serveThumb(reply: FastifyReply, t: ThumbRef) {
-  let last: { ct: string; body: Buffer } | null = null;
-  try {
-    for (const name of thumbFallbacks(t.name)) {
-      const res = await request(thumbUrl(t, name), { dispatcher: ytDispatcher, headers: { 'user-agent': UA }, headersTimeout: 10_000, bodyTimeout: 15_000 });
-      const body = Buffer.from(await res.body.arrayBuffer());
-      const ct = String(res.headers['content-type'] ?? 'image/jpeg');
-      if (res.statusCode === 200) {
-        return reply.code(200).header('content-type', ct).header('cache-control', 'public, max-age=604800, immutable').send(body);
-      }
-      if (res.statusCode !== 404) break;
-      last = { ct, body };
-    }
-  } catch {
-    return reply.code(502).header('cache-control', 'no-store').send({ error: 'Thumbnail nicht erreichbar' });
+async function serveThumb(req: FastifyRequest, reply: FastifyReply, t: ThumbRef) {
+  const img = await fetchThumb(t).catch(() => null);
+  if (img && !img.placeholder) {
+    return reply.code(200).header('content-type', img.type).header('cache-control', 'public, max-age=604800, immutable').send(img.body);
+  }
+  // gone on YouTube, but maybe archived (only for logged-in users)
+  if (req.user) {
+    const [a] = await sql<{ thumb: Buffer; thumb_type: string }[]>`SELECT thumb, thumb_type FROM archive_meta WHERE video_id = ${t.id} AND thumb IS NOT NULL`;
+    if (a) return reply.code(200).header('content-type', a.thumb_type).header('cache-control', 'private, max-age=86400').send(a.thumb);
   }
   // No size exists (deleted/private video): serve YouTube's grey placeholder as 200.
-  if (last && last.ct.startsWith('image/')) {
-    return reply.code(200).header('content-type', last.ct).header('cache-control', 'public, max-age=86400').send(last.body);
-  }
-  return reply.code(502).header('cache-control', 'no-store').send({ error: 'Thumbnail nicht verfügbar' });
+  if (img) return reply.code(200).header('content-type', img.type).header('cache-control', 'public, max-age=86400').send(img.body);
+  return reply.code(502).header('cache-control', 'no-store').send({ error: 'Thumbnail nicht erreichbar' });
 }
 
 const sbCache = new TtlCache<any[]>(2000, 30 * 60_000);
-const captionCache = new TtlCache<string>(500, 60 * 60_000);
 
 export async function mediaRoutes(app: FastifyInstance) {
   // ---------- video details ----------
   app.get('/api/videos/:id', async (req) => {
     const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
-    const d = await getVideoDetails(id);
+    const d = await videoDetails(user.id, id);
     const related = await applyDeArrow(
       user.settings,
       filterAi(user.settings, await attachProgress(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r })))))),
@@ -141,10 +134,12 @@ export async function mediaRoutes(app: FastifyInstance) {
     const id = VIDEO_ID.parse((req.params as any).id);
     const refresh = (req.query as any)?.refresh === '1';
     // Archived on the server: play the local file, YouTube is not contacted at all.
-    const files = await sql<{ id: number; height: number | null; mime: string; quality: string }[]>`
-      SELECT f.id::int, f.height, f.mime, f.quality FROM archive_items i JOIN archive_files f ON f.id = i.file_id
+    const rows = await sql<{ id: number; height: number | null; mime: string; quality: string; file_name: string }[]>`
+      SELECT f.id::int, f.height, f.mime, f.quality, f.file_name FROM archive_items i JOIN archive_files f ON f.id = i.file_id
       WHERE i.user_id = ${user.id} AND f.video_id = ${id} AND f.status = 'done'
       ORDER BY f.height DESC NULLS LAST`;
+    const files: (typeof rows)[number][] = [];
+    for (const r of rows) if (await exists(filePath(r.file_name))) files.push(r);
     const archived = files.filter((f) => f.quality !== 'audio');
     // archived audio track: used by the player's audio-only mode
     const audioFile = files.find((f) => f.quality === 'audio');
@@ -179,6 +174,10 @@ export async function mediaRoutes(app: FastifyInstance) {
         audioTracks: [...new Map(s.adaptive.filter((f) => f.hasAudio && f.audioLang).map((f) => [f.audioLang, { lang: f.audioLang, label: f.audioLabel, isDefault: !!f.audioDefault }])).values()],
       };
     } catch (e) {
+      // YouTube fails, but the audio track is archived: better than nothing
+      if (audioFile && audio) {
+        return { source: 'Archiv (nur Ton)', archived: true, isLive: false, durationS: 0, dash: null, hls: null, progressive: [{ url: audio.url, height: 0, mime: audio.mime }], heights: [], audioTracks: [], audio };
+      }
       return streamErrorReply(reply, e);
     }
   });
@@ -247,7 +246,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     const rest = req.url.slice(`/img/${host}`.length);
     // Plain video thumbnails are public (cacheable by reverse proxies); everything else needs a login.
     const thumbRef = parseThumb(host, rest);
-    if (thumbRef) return serveThumb(reply, thumbRef);
+    if (thumbRef) return serveThumb(req, reply, thumbRef);
     requireUser(req);
     return pipeUpstream(req, reply, `https://${host}${rest}`, IMG_HOST, 'private, max-age=604800, immutable');
   });
@@ -255,15 +254,7 @@ export async function mediaRoutes(app: FastifyInstance) {
   // ---------- captions ----------
   app.get('/api/captions', async (req, reply) => {
     requireUser(req);
-    const u = new URL(String((req.query as any).u ?? ''));
-    if (u.hostname !== 'www.youtube.com' || u.pathname !== '/api/timedtext') return reply.code(400).send({ error: 'invalid caption url' });
-    u.searchParams.set('fmt', 'vtt');
-    const vtt = await captionCache.wrap(u.toString(), async () => {
-      const res = await request(u.toString(), { dispatcher: ytDispatcher, headers: { 'user-agent': UA } });
-      const t = await res.body.text();
-      if (res.statusCode !== 200 || !t.startsWith('WEBVTT')) throw Object.assign(new Error('Untertitel nicht verfügbar'), { statusCode: 502 });
-      return t;
-    });
+    const vtt = await fetchCaption(String((req.query as any).u ?? ''));
     return reply.header('content-type', 'text/vtt; charset=utf-8').header('cache-control', 'private, max-age=3600').send(vtt);
   });
 

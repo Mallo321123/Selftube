@@ -599,7 +599,7 @@ function ArchiveAdmin() {
       api<{
         defaultQuotaMb: number;
         users: { id: number; username: string; quotaMb: number | null; used: number; items: number }[];
-        disk: { archiveBytes: number; files: number; free: number | null; total: number | null };
+        disk: { archiveBytes: number; files: number; free: number | null; total: number | null; reserve: number; problem: string | null };
         queue: { queued: number; running: number; failed: number };
       }>('/api/admin/archive'),
   });
@@ -618,9 +618,10 @@ function ArchiveAdmin() {
       <h3 style={{ marginTop: 32 }}>Archiv & Downloads</h3>
       {d && (
         <>
+          {d.disk.problem && <div className="error">{d.disk.problem}</div>}
           <p className="muted" style={{ marginTop: 0 }}>
             {d.disk.files} Dateien, {formatBytes(d.disk.archiveBytes)} im Archiv
-            {d.disk.free != null && d.disk.total != null && ` · ${formatBytes(d.disk.free)} von ${formatBytes(d.disk.total)} frei auf dem Datenträger`}
+            {d.disk.free != null && d.disk.total != null && ` · ${formatBytes(d.disk.free)} von ${formatBytes(d.disk.total)} frei auf dem Datenträger (${formatBytes(d.disk.reserve)} bleiben immer frei)`}
             {(d.queue.queued > 0 || d.queue.running > 0) && ` · ${d.queue.running} laufen, ${d.queue.queued} warten`}
             {d.queue.failed > 0 && ` · ${d.queue.failed} fehlgeschlagen`}. Gleiche Videos werden nur einmal gespeichert, zählen aber bei jedem Benutzer.
           </p>

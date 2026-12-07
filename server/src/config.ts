@@ -89,6 +89,10 @@ export const config = {
     defaultQuotaMb: int(env.ARCHIVE_DEFAULT_QUOTA_GB, 10) * 1024,
     /** hours a client download stays on the server */
     downloadKeepHours: int(env.DOWNLOAD_KEEP_HOURS, 6),
+    /** temporary downloads of one user that may lie on the server at once */
+    downloadLimitMb: int(env.DOWNLOAD_LIMIT_GB, 20) * 1024,
+    /** always keep this much disk space free */
+    minFreeMb: int(env.ARCHIVE_MIN_FREE_GB, 5) * 1024,
     ffmpegPath: env.FFMPEG_PATH ?? 'ffmpeg',
   },
 

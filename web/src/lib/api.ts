@@ -79,6 +79,8 @@ export interface VideoDetails {
   watchLater: boolean;
   liked: boolean;
   inPlaylists: string[];
+  /** YouTube didn't answer – everything comes from the archive */
+  offline?: boolean;
 }
 
 export interface Streams {

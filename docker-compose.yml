@@ -36,6 +36,8 @@ services:
       ARCHIVE_DEFAULT_QUOTA_GB: ${ARCHIVE_DEFAULT_QUOTA_GB:-10}
       ARCHIVE_CONCURRENCY: ${ARCHIVE_CONCURRENCY:-1}
       DOWNLOAD_KEEP_HOURS: ${DOWNLOAD_KEEP_HOURS:-6}
+      DOWNLOAD_LIMIT_GB: ${DOWNLOAD_LIMIT_GB:-20}
+      ARCHIVE_MIN_FREE_GB: ${ARCHIVE_MIN_FREE_GB:-5}
     volumes:
       # archived videos – put this on a big disk, e.g. ./archive:/data/archive
       - archive:/data/archive

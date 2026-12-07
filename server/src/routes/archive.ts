@@ -73,6 +73,18 @@ export async function archiveRoutes(app: FastifyInstance) {
     return { files, usage: await usage(user.id) };
   });
 
+  /** Captions from the offline copy. */
+  app.get('/api/archive/captions/:id', async (req, reply) => {
+    const user = requireUser(req);
+    const id = VIDEO_ID.parse((req.params as any).id);
+    const q = z.object({ lang: z.string().max(40), auto: z.enum(['0', '1']) }).parse(req.query);
+    const [c] = await sql<{ vtt: string }[]>`
+      SELECT c.vtt FROM archive_captions c WHERE c.video_id = ${id} AND c.lang = ${q.lang} AND c.auto = ${q.auto === '1'}
+        AND EXISTS (SELECT 1 FROM archive_items i JOIN archive_files f ON f.id = i.file_id WHERE i.user_id = ${user.id} AND f.video_id = c.video_id)`;
+    if (!c) return reply.code(404).send({ error: 'Untertitel nicht verfügbar' });
+    return reply.header('content-type', 'text/vtt; charset=utf-8').header('cache-control', 'private, max-age=3600').send(c.vtt);
+  });
+
   // ---------- client downloads ----------
   app.post('/api/downloads', async (req) => {
     const user = requireUser(req);

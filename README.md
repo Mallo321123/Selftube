@@ -130,6 +130,9 @@ Beides läuft über yt-dlp und ffmpeg im Container. Es gibt pro Video und Qualit
 - **Formate:** Bis 1080p wird H.264/AAC in MP4 bevorzugt, das läuft überall. 1440p und 4K gibt es bei YouTube nur als VP9/AV1, die landen ebenfalls in MP4. Die Tonspur ist M4A (AAC).
 - **Kontingent:** Unter *Einstellungen → Verwaltung → Archiv & Downloads* gibt es ein Standard-Kontingent und pro Benutzer ein eigenes. `0` schaltet das Archiv für diesen Benutzer ab.
 - **Speicherort:** Das Volume `archive` (`/data/archive`). Für große Archive in der `docker-compose.yml` auf eine große Platte legen, z. B. `- /mnt/hdd/selftube:/data/archive`. Das Verzeichnis muss dem Benutzer `node` (UID 1000) gehören.
+- **Offline-Kopie:** Zu jedem archivierten Video speichert Selftube Beschreibung, Kapitel, Vorschaubild und bis zu 10 Untertitel in der Datenbank. Antwortet YouTube nicht oder ist das Video gelöscht, öffnet sich die Videoseite aus dem Archiv. Älteren Archiv-Einträgen wird die Kopie im Hintergrund ergänzt.
+- **Fehler:** Vorübergehende Fehler (Bot-Prüfung, Netzwerk, VPN-Wechsel) versucht Selftube bis zu viermal erneut. Verschwundene Dateien werden neu geladen. Fehlt der ganze Datenträger, hält das Archiv an und meldet es in der Verwaltung, statt alles neu herunterzuladen. Erkannt wird das an der Datei `.selftube-archive` im Archiv-Verzeichnis.
+- **Volle Platte:** `ARCHIVE_MIN_FREE_GB` bleiben immer frei; Downloads warten so lange.
 
 Jeder Download ist YouTube-Verkehr über die Server-IP bzw. das VPN. Deshalb lädt Selftube standardmäßig nur eine Datei gleichzeitig (`ARCHIVE_CONCURRENCY`).
 
@@ -173,6 +176,8 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 | `ARCHIVE_DIR` | `/data/archive` (Docker) | Ablage für Archiv und Downloads |
 | `ARCHIVE_DEFAULT_QUOTA_GB` | `10` | Startwert des Standard-Kontingents (danach in der Verwaltung änderbar) |
 | `ARCHIVE_CONCURRENCY` | `1` | Gleichzeitige yt-dlp-Downloads |
+| `ARCHIVE_MIN_FREE_GB` | `5` | So viel Speicherplatz bleibt auf dem Datenträger immer frei |
+| `DOWNLOAD_LIMIT_GB` | `20` | Maximale Größe der bereitliegenden Downloads pro Benutzer |
 | `DOWNLOAD_KEEP_HOURS` | `6` | So lange bleibt eine für „Herunterladen“ vorbereitete Datei auf dem Server |
 | `VPN_CONTROL_URL` / `VPN_CONTROL_API_KEY` | – | gluetun-Steuerserver für automatischen Serverwechsel |
 | `VPN_AUTO_ROTATE` | `true` | Bei Bot-Prüfungen automatisch wechseln |
