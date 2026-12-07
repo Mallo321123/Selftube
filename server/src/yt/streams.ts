@@ -430,7 +430,7 @@ async function resolve(id: string): Promise<ResolvedStreams> {
 /**
  * Random regular videos from any user's watch history, so the test request
  * looks like normal viewing instead of hitting the same video every time.
- * Falls back to VPN_CHECK_VIDEO when the history is empty.
+ * VPN_CHECK_VIDEO comes last: it is only asked when none of them gave a result.
  */
 async function canaryVideos(n: number): Promise<string[]> {
   const rows = await sql<{ video_id: string }[]>`
@@ -438,12 +438,18 @@ async function canaryVideos(n: number): Promise<string[]> {
     LEFT JOIN videos v ON v.id = h.video_id
     WHERE v.kind IS NULL OR v.kind IN ('video', 'short')
     ORDER BY random() LIMIT ${n}`.catch(() => []);
-  const ids = [...new Set(rows.map((r) => r.video_id))];
-  return ids.length ? ids : [config.vpn.canaryVideo];
+  return [...new Set([...rows.map((r) => r.video_id), config.vpn.canaryVideo])];
 }
 
 setCanary(async () => {
-  const s = await yt();
+  const rateLimited = (err: any) => /\b429\b/.test(String(err?.message ?? err));
+  let s: Awaited<ReturnType<typeof yt>>;
+  try {
+    s = await yt();
+  } catch (err) {
+    if (rateLimited(err)) return 'blocked';
+    throw err;
+  }
   const clients = configuredClients().filter((c) => !NEEDS_POT.has(c)).slice(0, 2);
   let sawBot = false;
   // A random video may since have been deleted, made private or age-restricted:
@@ -453,11 +459,13 @@ setCanary(async () => {
       try {
         const info: any = await s.getBasicInfo(id, { client: c as any });
         const ps = info.playability_status;
-        if (!ps?.status || ps.status === 'OK') return 'ok';
-        if (!isBotWall(`${ps.status}: ${ps.reason ?? ''}`)) break;
+        if (ps?.status === 'OK') return 'ok';
+        // the fallback video is public: if it wants a login, that is the bot wall (in any language)
+        const wall = isBotWall(`${ps?.reason ?? ''}`) || (id === config.vpn.canaryVideo && ps?.status === 'LOGIN_REQUIRED');
+        if (!wall) break;
         sawBot = true;
       } catch (err: any) {
-        if (isBotWall(String(err?.message ?? err))) sawBot = true;
+        if (isBotWall(String(err?.message ?? err)) || rateLimited(err)) sawBot = true;
         else break;
       }
     }

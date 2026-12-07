@@ -7,6 +7,8 @@ let status = 'running';
 let ipIndex = 0;
 let calls: string[] = [];
 let sameIpOnce = false;
+let hideIp = false; // gluetun hasn't found out its public IP (yet)
+let failStarts = 0;
 const IPS = ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'];
 const KEY = 'test-key';
 
@@ -23,6 +25,7 @@ const server = http.createServer((req, res) => {
     if (req.url === '/v1/vpn/status' && req.method === 'GET') return res.end(JSON.stringify({ status }));
     if (req.url === '/v1/vpn/status' && req.method === 'PUT') {
       const next = JSON.parse(body).status;
+      if (next === 'running' && failStarts-- > 0) return res.writeHead(500).end();
       if (next === 'running' && status !== 'running') {
         if (sameIpOnce) sameIpOnce = false;
         else ipIndex = (ipIndex + 1) % IPS.length;
@@ -30,7 +33,7 @@ const server = http.createServer((req, res) => {
       status = next;
       return res.end(JSON.stringify({ outcome: 'ok' }));
     }
-    if (req.url === '/v1/publicip/ip') return res.end(JSON.stringify({ public_ip: status === 'running' ? IPS[ipIndex] : '' }));
+    if (req.url === '/v1/publicip/ip') return res.end(JSON.stringify({ public_ip: status === 'running' && !hideIp ? IPS[ipIndex] : '' }));
     res.writeHead(404).end();
   });
 });
@@ -53,6 +56,8 @@ beforeEach(() => {
   ipIndex = 0;
   calls = [];
   sameIpOnce = false;
+  hideIp = false;
+  failStarts = 0;
 });
 
 describe('vpn rotation', () => {
@@ -149,7 +154,8 @@ describe('vpn rotation', () => {
     const rot = vpn.rotateVpn('test', true);
     expect(vpn.vpnSummary().status).toBe('switching');
     while (!release2) await new Promise((r) => setTimeout(r, 5));
-    release2('unknown'); // test failed without a verdict
+    vpn.setCanary(async () => 'unknown');
+    release2('unknown'); // test failed without a verdict, and so do the repetitions
     await rot;
     expect(vpn.vpnSummary()).toEqual({ enabled: true, status: 'unknown', checkedAt: undefined });
 
@@ -158,6 +164,58 @@ describe('vpn rotation', () => {
     expect(await vpn.rotateVpn('test', true)).toBe(false);
     expect(vpn.vpnSummary().status).toBe('blocked');
     vpn.setCanary(async () => 'ok');
+  });
+
+  it('tests a server even if its IP stays unknown for a while', async () => {
+    hideIp = true;
+    let canaryCalls = 0;
+    vpn.setCanary(async () => (canaryCalls++, ipIndex === 1 ? 'blocked' : 'ok'));
+    expect(await vpn.rotateVpn('test', true)).toBe(true);
+    expect(canaryCalls).toBe(2); // the first new server was blocked, so it went on
+    expect(vpn.vpnSummary().status).toBe('ok');
+    // once gluetun knows the IP, it gets the verdict of the test
+    hideIp = false;
+    const s = await vpn.vpnState();
+    expect(s.lastError).toBeUndefined();
+    expect(s.history.find((h) => h.ip === IPS[2])).toMatchObject({ status: 'ok', checkedAt: expect.any(String) });
+  });
+
+  it('repeats a test without a result', async () => {
+    let n = 0;
+    vpn.setCanary(async () => {
+      if (++n === 1) throw new Error('tunnel not ready');
+      return n === 2 ? 'unknown' : 'ok';
+    });
+    await vpn.rotateVpn('test', true);
+    expect(n).toBe(3);
+    expect(vpn.vpnSummary().status).toBe('ok');
+    vpn.setCanary(async () => 'ok');
+  });
+
+  it('checks untested servers soon, tested ones at the regular interval', async () => {
+    expect(vpn.checkDue()).toBe(true);
+    vpn.setCanary(async () => 'unknown');
+    await vpn.vpnHealthTick();
+    const now = Date.now();
+    expect(vpn.checkDue(now)).toBe(false);
+    expect(vpn.checkDue(now + 61_000)).toBe(true);
+    vpn.setCanary(async () => 'ok');
+    await vpn.vpnHealthTick();
+    expect(vpn.checkDue(now + 5 * 60_000)).toBe(false);
+    expect(vpn.checkDue(now + 16 * 60_000)).toBe(true);
+    // gluetun reconnected on its own, noticed by the settings page: test right away
+    ipIndex = 2;
+    await vpn.vpnState();
+    expect(vpn.vpnSummary().status).toBe('unknown');
+    expect(vpn.checkDue()).toBe(true);
+  });
+
+  it('tries the next server if one does not come up', async () => {
+    failStarts = 1;
+    vpn.setCanary(async () => 'ok');
+    expect(await vpn.rotateVpn('test', true)).toBe(true);
+    expect((await vpn.vpnState()).lastError).toBeUndefined();
+    expect(vpn.vpnSummary().status).toBe('ok');
   });
 
   it('detects bot-check messages', () => {

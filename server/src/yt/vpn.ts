@@ -31,11 +31,13 @@ export interface VpnState {
   rotations: number;
   lastError?: string;
   rotating: boolean;
+  testing: boolean;
   lastCanary?: string;
   history: ExitInfo[];
 }
 
-type Canary = () => Promise<'ok' | 'blocked' | 'unknown'>;
+type Verdict = ExitInfo['status'];
+type Canary = () => Promise<Verdict>;
 
 const state = {
   ip: undefined as string | undefined,
@@ -45,6 +47,11 @@ const state = {
   lastError: undefined as string | undefined,
   botStreak: 0,
   lastCanary: 0,
+  /** verdict of a test that ran before gluetun knew the exit IP */
+  pending: undefined as Verdict | undefined,
+  /** tests in a row without a result */
+  inconclusive: 0,
+  testing: 0,
 };
 /** exit IPs we have seen, newest first */
 let history: ExitInfo[] = [];
@@ -118,9 +125,10 @@ async function restartOnce(): Promise<PublicIp | undefined> {
   await control('PUT', '/v1/vpn/status', { status: 'running' });
   const up = await waitFor(async () => (await control('GET', '/v1/vpn/status')).status === 'running', 45_000);
   if (!up) throw new Error('VPN kam nach dem Neustart nicht wieder hoch');
-  // The public IP is looked up asynchronously after the tunnel is up.
+  // The public IP is looked up asynchronously after the tunnel is up. If that
+  // takes long or fails, the server is tested anyway and the IP follows later.
   let ip: PublicIp | undefined;
-  await waitFor(async () => !!(ip = await publicIp()), 30_000);
+  await waitFor(async () => !!(ip = await publicIp()), 20 * config.vpn.pollMs);
   return ip;
 }
 
@@ -150,9 +158,22 @@ function record(p: PublicIp, status: ExitInfo['status']) {
  * since it became current – an old verdict from an earlier visit does not count.
  */
 function useIp(p: PublicIp) {
+  // the connection was already tested before its IP became known
+  const tested = state.ip ? undefined : state.pending;
   state.ip = p.ip;
-  record(p, 'unknown');
+  state.pending = undefined;
+  if (!tested) state.inconclusive = 0;
+  record(p, tested ?? 'unknown');
 }
+
+/** Stores a test result for the current connection, whether or not its IP is known yet. */
+function setVerdict(v: Verdict) {
+  state.inconclusive = v === 'unknown' ? state.inconclusive + 1 : 0;
+  if (state.ip) record({ ip: state.ip }, v);
+  else state.pending = v;
+}
+
+const currentStatus = (): Verdict => (state.ip ? history.find((h) => h.ip === state.ip)?.status : state.pending) ?? 'unknown';
 
 /** Marks the current exit IP as blocked (seen in real stream requests). */
 function markCurrentBlocked() {
@@ -167,13 +188,29 @@ function notify() {
   }
 }
 
-async function runCanary(): Promise<'ok' | 'blocked' | 'unknown'> {
+const TEST_TRIES = 3;
+
+/**
+ * Tests the current connection. Right after a switch the tunnel or DNS often
+ * isn't ready yet, so a test without a result is repeated.
+ */
+async function testExit(): Promise<Verdict> {
   if (!canary) return 'unknown';
-  state.lastCanary = Date.now();
+  state.testing++;
   try {
-    return await canary();
-  } catch {
-    return 'unknown';
+    for (let i = 1; ; i++) {
+      state.lastCanary = Date.now();
+      let timer: NodeJS.Timeout | undefined;
+      const v = await Promise.race([
+        canary().catch((): Verdict => 'unknown'),
+        new Promise<Verdict>((r) => (timer = setTimeout(() => r('unknown'), 25_000))),
+      ]);
+      clearTimeout(timer);
+      if (v !== 'unknown' || i >= TEST_TRIES) return v;
+      await sleep(5 * config.vpn.pollMs);
+    }
+  } finally {
+    state.testing--;
   }
 }
 
@@ -198,30 +235,38 @@ export function rotateVpn(reason: string, manual = false): Promise<boolean> {
       state.ip = before;
       if (!manual) markCurrentBlocked();
       for (let attempt = 1; attempt <= config.vpn.maxAttempts; attempt++) {
-        const p = await restartOnce();
-        state.rotations++;
-        if (!p) {
-          state.ip = undefined;
-          notify();
-          state.lastError = 'Neue IP konnte nicht ermittelt werden';
-          return true; // VPN is up, nothing more we can check
+        let p: PublicIp | undefined;
+        try {
+          p = await restartOnce();
+        } catch (e: any) {
+          // this server doesn't come up – try another one
+          state.ip = state.pending = undefined;
+          state.lastError = String(e?.message ?? e);
+          if (/HTTP 40[13]/.test(state.lastError)) return false;
+          continue;
         }
-        tried.push(p.ip);
+        state.rotations++;
         // gluetun picks a random server – skip the IP we left and IPs that were
         // blocked recently (their verdict stays as it is)
-        if (p.ip === before || isBlocked(p.ip)) {
+        if (p && (p.ip === before || isBlocked(p.ip))) {
+          tried.push(p.ip);
           state.ip = p.ip;
           continue;
         }
-        useIp(p); // untested = unknown until the canary has answered
+        state.ip = state.pending = undefined;
+        if (p) useIp(p); // untested = unknown until the canary has answered
         notify(); // fresh YouTube session for the new IP before testing it
-        const verdict = await runCanary();
-        record(p, verdict);
+        const verdict = await testExit();
+        setVerdict(verdict);
+        if (!p && (p = await publicIp().catch(() => undefined))) useIp(p);
+        tried.push(p?.ip ?? 'IP unbekannt');
         if (verdict !== 'blocked') {
           state.botStreak = 0;
+          state.lastError = undefined;
           return true;
         }
       }
+      if (!tried.length) return false; // none came up, lastError says why
       state.lastError = `${tried.length} Server probiert (${tried.join(', ')}), alle von YouTube blockiert – weitere Länder in VPN_SERVER_COUNTRIES erlauben oder einen anderen Anbieter nutzen`;
       notify();
       return false;
@@ -263,10 +308,7 @@ export function isBotWall(text: string): boolean {
 export function reportBotSignal(botCheck: boolean): void {
   if (!vpnEnabled() || !config.vpn.autoRotate) return;
   state.botStreak = botCheck ? state.botStreak + 1 : 0;
-  if (state.ip && !botCheck) {
-    const cur = history.find((h) => h.ip === state.ip);
-    if (cur && cur.status !== 'ok') record({ ip: state.ip }, 'ok');
-  }
+  if (!botCheck && !inflight && currentStatus() !== 'ok') setVerdict('ok');
   if (state.botStreak >= config.vpn.botThreshold) void rotateVpn(`${state.botStreak}× Bot-Prüfung in Folge`);
 }
 
@@ -275,32 +317,47 @@ export function reportBotSignal(botCheck: boolean): void {
  * run into bot checks. Also learns the IP after startup.
  */
 export async function vpnHealthTick(): Promise<void> {
-  if (!vpnEnabled() || inflight) return;
+  if (!vpnEnabled() || inflight || state.testing) return;
   try {
     const p = await publicIp();
-    if (!p) return;
-    if (p.ip !== state.ip) {
+    if (inflight) return;
+    if (p && p.ip !== state.ip) {
       // gluetun reconnected on its own (or first tick after start)
       if (state.ip) notify();
       useIp(p);
     }
-    const verdict = await runCanary();
-    record(p, verdict);
+    const tested = state.ip;
+    const verdict = await testExit();
+    // the exit changed meanwhile: this result belongs to nobody
+    if (inflight || (tested && state.ip !== tested)) return;
+    setVerdict(verdict);
+    if (verdict === 'ok') state.lastError = undefined;
     if (verdict === 'blocked' && config.vpn.autoRotate) await rotateVpn('Regelmäßige Prüfung: aktuelle IP blockiert', true);
   } catch (e: any) {
     state.lastError = String(e?.message ?? e);
   }
 }
 
+/** Is a check due? Untested servers don't wait for the regular interval: 1, 2, 4 … minutes. */
+export function checkDue(now = Date.now()): boolean {
+  const regular = config.vpn.canaryMinutes;
+  const minutes = currentStatus() === 'unknown' ? Math.min(regular, state.inconclusive ? 2 ** (state.inconclusive - 1) : 0) : regular;
+  return now - state.lastCanary >= minutes * 60_000;
+}
+
 export function startVpnMonitor(log: (m: string) => void): void {
   if (!vpnEnabled() || config.vpn.canaryMinutes <= 0) return;
   const tick = async () => {
+    if (!checkDue()) return;
     const before = state.rotations;
     await vpnHealthTick();
     if (state.rotations !== before) log(`vpn: switched exit IP to ${state.ip ?? '?'} (${state.lastReason})`);
+    else if (currentStatus() === 'unknown') log(`vpn: test of ${state.ip ?? 'the current server'} gave no result, trying again soon`);
   };
-  setTimeout(() => void tick(), 20_000);
-  setInterval(() => void tick(), config.vpn.canaryMinutes * 60_000).unref();
+  setTimeout(() => {
+    void tick();
+    setInterval(() => void tick(), 20_000).unref();
+  }, 20_000).unref();
 }
 
 export async function vpnState(): Promise<VpnState> {
@@ -312,6 +369,7 @@ export async function vpnState(): Promise<VpnState> {
     lastReason: state.lastReason,
     lastError: state.lastError,
     rotating: !!inflight,
+    testing: state.testing > 0,
     lastCanary: state.lastCanary ? new Date(state.lastCanary).toISOString() : undefined,
     history,
   };
@@ -323,7 +381,7 @@ export async function vpnState(): Promise<VpnState> {
       if (p) {
         s.ip = p.ip;
         s.location = [p.city, p.country].filter(Boolean).join(', ') || undefined;
-        if (p.ip !== state.ip) useIp(p);
+        if (p.ip !== state.ip && !inflight) useIp(p);
       }
     } else s.ip = state.ip;
   } catch (e: any) {
@@ -344,12 +402,12 @@ export function vpnSummary(): VpnSummary {
   if (!vpnEnabled()) return { enabled: false, status: 'unknown' };
   if (inflight) return { enabled: true, status: 'switching' };
   const cur = state.ip ? history.find((h) => h.ip === state.ip) : undefined;
-  return { enabled: true, status: cur?.status ?? 'unknown', checkedAt: cur?.checkedAt };
+  return { enabled: true, status: currentStatus(), checkedAt: cur?.checkedAt };
 }
 
 /** For tests. */
 export function _resetVpnState(): void {
-  Object.assign(state, { ip: undefined, lastRotation: 0, lastReason: undefined, rotations: 0, lastError: undefined, botStreak: 0, lastCanary: 0 });
+  Object.assign(state, { ip: undefined, lastRotation: 0, lastReason: undefined, rotations: 0, lastError: undefined, botStreak: 0, lastCanary: 0, pending: undefined, inconclusive: 0, testing: 0 });
   history = [];
   blocked.clear();
   inflight = null;

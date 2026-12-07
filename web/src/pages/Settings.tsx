@@ -697,10 +697,16 @@ function AdminSettings() {
         rotations: number;
         lastError?: string;
         rotating: boolean;
+        testing: boolean;
         lastCanary?: string;
         history: { ip: string; country?: string; city?: string; org?: string; status: 'ok' | 'blocked' | 'unknown'; checkedAt?: string; since: string }[];
       }>('/api/admin/vpn'),
-    refetchInterval: (q) => (q.state.data?.rotating ? 2000 : false),
+    // follow a switch or test live; an untested server gets its result within minutes
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (d?.rotating || d?.testing) return 2000;
+      return d?.history.some((h) => h.ip === d.ip && h.status === 'unknown') ? 10_000 : false;
+    },
   });
   const [rotating, setRotating] = useState(false);
   const [form, setForm] = useState({ username: '', password: '', isAdmin: false });
@@ -854,7 +860,7 @@ function AdminSettings() {
                       <td style={{ fontFamily: 'monospace' }}>{h.ip}</td>
                       <td className="muted">{[h.city, h.country].filter(Boolean).join(', ') || '–'}</td>
                       <td className="muted">
-                        {h.status === 'ok' ? 'funktioniert' : h.status === 'blocked' ? 'von YouTube blockiert' : 'unbekannt – nicht getestet'}
+                        {h.status === 'ok' ? 'funktioniert' : h.status === 'blocked' ? 'von YouTube blockiert' : h.ip !== vpn.data!.ip ? 'unbekannt – kein Testergebnis' : vpn.data!.testing ? 'wird getestet …' : 'unbekannt – Test folgt'}
                         {h.checkedAt && ` · ${new Date(h.checkedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`}
                       </td>
                     </tr>

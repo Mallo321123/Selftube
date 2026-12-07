@@ -91,7 +91,7 @@ Wenn YouTube mit Bot-Prüfungen antwortet, startet Selftube das VPN über die St
 - Kein Abrufweg funktioniert mehr. Dann wird sofort gewechselt und das Video erneut geladen.
 - Die regelmäßige Prüfung (alle `VPN_CHECK_MINUTES`, Standard 15) stellt fest, dass die aktuelle IP blockiert ist. So wird gewechselt, bevor jemand auf einen Fehler stößt.
 
-Jeder neue Server wird **vor der Nutzung getestet**: Selftube fragt die Player-Daten für ein zufälliges Video aus dem Verlauf irgendeines Benutzers ab, damit der Test wie normales Schauen aussieht und nicht immer dasselbe Video trifft. Gelöschte, private oder altersbeschränkte Videos zählen nicht als Sperre, dann wird das nächste probiert. Ist der Verlauf leer, wird `VPN_CHECK_VIDEO` verwendet. Ist auch die neue IP blockiert, geht es direkt zum nächsten Server, bis zu `VPN_MAX_ATTEMPTS` (Standard 5) Versuche. Blockierte IPs merkt sich Selftube 6 Stunden lang und überspringt sie, falls gluetun wieder bei ihnen landet. Anfragen, die während eines Wechsels eintreffen, warten auf den neuen Server, statt in den halb abgebauten Tunnel zu laufen.
+Jeder neue Server wird **vor der Nutzung getestet**: Selftube fragt die Player-Daten für ein zufälliges Video aus dem Verlauf irgendeines Benutzers ab, damit der Test wie normales Schauen aussieht und nicht immer dasselbe Video trifft. Gelöschte, private oder altersbeschränkte Videos zählen nicht als Sperre, dann wird das nächste probiert. Liefert keines ein Ergebnis, wird `VPN_CHECK_VIDEO` verwendet. Ein Test ohne Ergebnis wird sofort bis zu zweimal und danach im Abstand weniger Minuten wiederholt. Das gilt auch, wenn gluetun die neue IP erst später meldet. Ist auch die neue IP blockiert, geht es direkt zum nächsten Server, bis zu `VPN_MAX_ATTEMPTS` (Standard 5) Versuche. Blockierte IPs merkt sich Selftube 6 Stunden lang und überspringt sie, falls gluetun wieder bei ihnen landet. Anfragen, die während eines Wechsels eintreffen, warten auf den neuen Server, statt in den halb abgebauten Tunnel zu laufen.
 
 Zwischen zwei automatischen Wechseln liegen mindestens `VPN_ROTATE_COOLDOWN_MINUTES` (Standard 10). Mehrere Länder in `VPN_SERVER_COUNTRIES` bedeuten mehr Server zum Durchwechseln. Alle Benutzer sehen in der Kopfzeile den Zustand des aktuellen Servers: grün = Test bestanden, rot = von YouTube blockiert, grau = unbekannt (noch nicht getestet oder Test ohne Ergebnis), gelb = Wechsel läuft. Ein Server gilt erst dann als funktionierend, wenn er seit seiner Aktivierung getestet wurde; ein altes Ergebnis von einem früheren Besuch zählt nicht. Status, Standort der IP, die zuletzt genutzten IPs mit Prüfergebnis und einen Button für den manuellen Wechsel findest du unter *Einstellungen → Verwaltung*.
 
@@ -187,7 +187,7 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 | `VPN_BOT_THRESHOLD` | `3` | Bot-Prüfungen in Folge bis zum Wechsel |
 | `VPN_MAX_ATTEMPTS` | `5` | Serverwechsel pro Rotation, bis einer den Test besteht |
 | `VPN_CHECK_MINUTES` | `15` | Abstand der Hintergrundprüfung der aktuellen IP (`0` = aus) |
-| `VPN_CHECK_VIDEO` | `jNQXAC9IVRw` | Testvideo, falls noch kein Verlauf existiert |
+| `VPN_CHECK_VIDEO` | `jNQXAC9IVRw` | Testvideo, falls Videos aus dem Verlauf kein Ergebnis liefern |
 
 ### Google-Konto (optional)
 
