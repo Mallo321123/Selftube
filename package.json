@@ -6,6 +6,6 @@
     "build": "npm run build -w web && npm run build -w server",
     "dev:server": "npm run dev -w server",
     "dev:web": "npm run dev -w web",
-    "test": "npm test -w server"
+    "test": "npm test -w server && npm test -w web"
   }
 }

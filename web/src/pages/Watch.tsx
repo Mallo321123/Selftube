@@ -7,6 +7,7 @@ import { compactNumber, formatDuration, linkify, thumb } from '../lib/format';
 import { Player } from '../components/Player';
 import { CompactVideo, videoHref } from '../components/VideoCard';
 import { SaveDialog } from '../components/SaveDialog';
+import { Transcript } from '../components/Transcript';
 import { ArchiveActions } from '../components/ArchiveActions';
 import { Icon } from '../components/Icon';
 import { Avatar, ErrorBox, Menu, Sentinel, Spinner, useDocumentTitle, useToast } from '../components/ui';
@@ -19,12 +20,12 @@ function parseT(t: string | null): number | undefined {
   return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
 }
 
-function seekTo(t: number) {
+function seekTo(t: number, scroll = true) {
   const v = document.querySelector<HTMLVideoElement>('.player-shell video');
   if (v) {
     v.currentTime = t;
     void v.play().catch(() => {});
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 }
 
@@ -313,6 +314,18 @@ function PlaylistPanel({ pl, current }: { pl: PlaylistCtx; current: string }) {
   );
 }
 
+function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const on = () => setMatch(m.matches);
+    on();
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, [query]);
+  return match;
+}
+
 export function Watch() {
   const [params] = useSearchParams();
   const id = params.get('v') ?? '';
@@ -332,6 +345,8 @@ export function Watch() {
   const d = q.data && q.data.id === id ? q.data : q.data;
   useDocumentTitle(d?.title);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const wide = useMediaQuery('(min-width: 1017px)');
   const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
   const [liked, setLiked] = useState(false);
   useEffect(() => setLiked(!!d?.liked), [d?.id, d?.liked]);
@@ -402,8 +417,12 @@ export function Watch() {
     ? { id: d.id, title: d.title, channelName: d.channelName, channelId: d.channelId, durationS: d.durationS, isLive: d.isLive, chapters: d.chapters, captions: d.captions }
     : null;
 
+  // beside the player, or below it on narrow screens
+  const transcript = transcriptOpen && d && <Transcript key={d.id} d={d} preferred={settings?.player.captionLang ?? 'de'} onSeek={(t) => seekTo(t, !wide)} onClose={() => setTranscriptOpen(false)} />;
+
   const secondary = (
     <div className="watch-secondary">
+      {wide && transcript}
       {pl.data && <PlaylistPanel pl={pl.data} current={id} />}
       {q.isLoading && <Spinner />}
       {related.map((v) => (
@@ -455,6 +474,11 @@ export function Watch() {
           <button className="pill" onClick={() => setSaveOpen(true)}>
             <Icon name="save" /> Speichern
           </button>
+          {(d.captions.length > 0 || transcriptOpen) && (
+            <button className={`pill ${transcriptOpen ? 'on' : ''}`} aria-pressed={transcriptOpen} onClick={() => setTranscriptOpen(!transcriptOpen)}>
+              <Icon name="cc" /> Transkript
+            </button>
+          )}
           <ArchiveActions video={{ id: d.id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, isLive: d.isLive }} />
           {shareAnchor && (
             <Menu anchor={shareAnchor} onClose={() => setShareAnchor(null)}>
@@ -479,6 +503,7 @@ export function Watch() {
           )}
         </div>
       </div>
+      {!wide && transcript}
       <Description d={d} />
       <Comments videoId={d.id} />
     </div>
