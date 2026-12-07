@@ -1,60 +1,103 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { api, type Streams, type VideoDetails, type VideoItem } from '../lib/api';
+import { api, type VideoDetails, type VideoItem } from '../lib/api';
 import { useSettings } from '../lib/auth';
+import { getStreams, loadShaka, prefetchStreams } from '../lib/streams';
 import { compactNumber } from '../lib/format';
 import { Icon } from '../components/Icon';
-import { Avatar, Sentinel, useDocumentTitle, useToast } from '../components/ui';
+import { Avatar, Sentinel, Spinner, useDocumentTitle, useToast } from '../components/ui';
 import { SaveDialog } from '../components/SaveDialog';
 
-let shakaP: Promise<any> | null = null;
-const loadShaka = () =>
-  (shakaP ??= import('shaka-player').then((m: any) => {
-    const s = m.default ?? m;
-    s.polyfill.installAll();
-    return s;
-  }));
-
-/** Single short: only the active one holds a player instance. */
-function ShortPlayer({ v, active, muted, setMuted }: { v: VideoItem; active: boolean; muted: boolean; setMuted: (m: boolean) => void }) {
+/**
+ * Single short. The neighbours of the active one already hold a loaded, paused
+ * player, so swiping starts playback immediately.
+ */
+function ShortPlayer({ v, active, near, muted, setMuted }: { v: VideoItem; active: boolean; near: boolean; muted: boolean; setMuted: (m: boolean) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [ready, setReady] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const destroying = useRef<Promise<unknown>>(Promise.resolve());
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const playerRef = useRef<any>(null);
   const settings = useSettings();
   const details = useQuery({ queryKey: ['video', v.id], queryFn: () => api<VideoDetails>(`/api/videos/${v.id}`), enabled: active, staleTime: 10 * 60_000 });
   const [saveOpen, setSaveOpen] = useState(false);
   const toast = useToast();
 
+  // two away: only let the server look up the streams
   useEffect(() => {
-    if (!active) return;
+    if (near) return;
+    const t = window.setTimeout(() => prefetchStreams(v.id), 600);
+    return () => clearTimeout(t);
+  }, [near, v.id]);
+
+  // load
+  useEffect(() => {
+    if (!near) return;
     let player: any;
     let cancelled = false;
-    let lastSave = 0;
     const el = ref.current!;
-    (async () => {
+    const start = async () => {
       try {
-        const s = await api<Streams>(`/api/videos/${v.id}/streams`);
-        const shaka = await loadShaka();
+        const [s, shaka] = await Promise.all([getStreams(v.id), loadShaka(), destroying.current]);
         if (cancelled) return;
         player = new shaka.Player();
+        playerRef.current = player;
         await player.attach(el);
-        player.configure({ abr: { enabled: true }, streaming: { bufferingGoal: 15 } });
+        player.configure({
+          abr: { enabled: true, defaultBandwidthEstimate: 4_000_000 },
+          streaming: { bufferingGoal: activeRef.current ? 15 : 4, rebufferingGoal: 0.5 },
+          manifest: { dash: { ignoreMinBufferTime: true } },
+        });
         if (s.dash) await player.load(s.dash, 0, 'application/dash+xml');
         else if (s.hls) await player.load(s.hls, 0, 'application/x-mpegurl');
         else if (s.progressive[0]) await player.load(s.progressive[0].url, 0, 'video/mp4');
-        if (cancelled) return;
-        el.muted = muted;
-        el.play().catch(() => {
-          el.muted = true;
-          setMuted(true);
-          void el.play().catch(() => setPaused(true));
-        });
+        else throw new Error('Keine abspielbaren Formate');
+        if (!cancelled) setReady(true);
       } catch (e: any) {
         if (!cancelled) setErr(e?.message ?? 'Fehler');
       }
-    })();
+    };
+    // neighbours wait a moment: the visible one goes first, and quick swiping doesn't load everything
+    const t = window.setTimeout(start, activeRef.current ? 0 : 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      el.pause();
+      setReady(false);
+      setErr(null);
+      playerRef.current = null;
+      if (player) destroying.current = player.destroy().catch(() => {});
+    };
+  }, [near, v.id, attempt]);
+
+  // a failed preload gets a second chance once the short is really shown
+  useEffect(() => {
+    if (active && err) setAttempt((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  // play
+  useEffect(() => {
+    if (!active || !ready) return;
+    const el = ref.current!;
+    let lastSave = 0;
+    let left = false;
+    playerRef.current?.configure({ streaming: { bufferingGoal: 15 } });
+    setPaused(false);
+    el.muted = muted;
+    el.play().catch((e) => {
+      // only a blocked autoplay is a reason to mute – not a play() cut short by swiping on
+      if (left || e?.name !== 'NotAllowedError') return;
+      el.muted = true;
+      setMuted(true);
+      void el.play().catch(() => setPaused(true));
+    });
     const onTime = () => {
       if (el.duration) setProgress(el.currentTime / el.duration);
       if (settings.ui.history && Date.now() - lastSave > 5000 && el.currentTime > 1) {
@@ -65,13 +108,14 @@ function ShortPlayer({ v, active, muted, setMuted }: { v: VideoItem; active: boo
     };
     el.addEventListener('timeupdate', onTime);
     return () => {
-      cancelled = true;
+      left = true;
       el.removeEventListener('timeupdate', onTime);
       el.pause();
-      void player?.destroy();
+      el.currentTime = 0;
+      playerRef.current?.configure({ streaming: { bufferingGoal: 4 } });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, v.id]);
+  }, [active, ready]);
 
   useEffect(() => {
     if (ref.current) ref.current.muted = muted;
@@ -94,6 +138,11 @@ function ShortPlayer({ v, active, muted, setMuted }: { v: VideoItem; active: boo
       <div className="short-player">
         <video ref={ref} loop playsInline poster={`/img/i.ytimg.com/vi/${v.id}/oardefault.jpg`} />
         <div className="short-tap" onClick={toggle} />
+        {active && !ready && !err && (
+          <div className="p-center">
+            <Spinner />
+          </div>
+        )}
         {paused && (
           <div className="p-center">
             <Icon name="play" size={64} />
@@ -216,7 +265,7 @@ export function Shorts() {
     <div className="shorts-page" ref={container} onScroll={onScroll}>
       {items.map((v, i) => (
         <div key={v.id} className="short-wrap">
-          {Math.abs(i - active) <= 2 ? <ShortPlayer v={v} active={i === active} muted={muted} setMuted={setMuted} /> : <div className="short-slot" />}
+          {Math.abs(i - active) <= 2 ? <ShortPlayer v={v} active={i === active} near={Math.abs(i - active) <= 1} muted={muted} setMuted={setMuted} /> : <div className="short-slot" />}
         </div>
       ))}
       <Sentinel onVisible={() => feed.hasNextPage && !feed.isFetchingNextPage && feed.fetchNextPage()} disabled={!feed.hasNextPage} />

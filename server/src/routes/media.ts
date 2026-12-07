@@ -98,12 +98,15 @@ export async function mediaRoutes(app: FastifyInstance) {
   app.get('/api/videos/:id', async (req) => {
     const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
+    // started first so it runs alongside the details; the player waits for this response
+    const brandingP = user.settings.extras.dearrowTitles ? getBranding(id) : Promise.resolve<{ title?: string }>({});
     const d = await videoDetails(user.id, id);
-    const related = await applyDeArrow(
+    const relatedP = applyDeArrow(
       user.settings,
       filterAi(user.settings, await attachProgress(user.id, await dropHidden(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r }))))))),
+      500,
     );
-    const branding = user.settings.extras.dearrowTitles ? await Promise.race([getBranding(id), new Promise<{ title?: string }>((r) => setTimeout(() => r({}), 1500))]) : {};
+    const [related, branding] = await Promise.all([relatedP, Promise.race([brandingP, new Promise<{ title?: string }>((r) => setTimeout(() => r({}), 500))])]);
     void rememberAvatars(related).catch(() => {});
     const [hist] = await sql<{ position_s: number; duration_s: number | null }[]>`
       SELECT position_s, duration_s FROM watch_history WHERE user_id = ${user.id} AND video_id = ${id}`;

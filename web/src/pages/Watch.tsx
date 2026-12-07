@@ -4,6 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@t
 import { api, type Comment, type VideoDetails, type VideoItem } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { compactNumber, formatDuration, linkify, thumb } from '../lib/format';
+import { loadShaka, prefetchStreams } from '../lib/streams';
 import { Player } from '../components/Player';
 import { CompactVideo, videoHref } from '../components/VideoCard';
 import { SaveDialog } from '../components/SaveDialog';
@@ -341,6 +342,12 @@ export function Watch() {
     placeholderData: keepPreviousData,
     staleTime: 10 * 60_000,
   });
+  // resolve the streams while the details are still loading
+  useEffect(() => {
+    if (!/^[\w-]{11}$/.test(id)) return;
+    prefetchStreams(id);
+    void loadShaka().catch(() => {});
+  }, [id]);
   const pl = usePlaylist(list);
   const d = q.data && q.data.id === id ? q.data : q.data;
   useDocumentTitle(d?.title);

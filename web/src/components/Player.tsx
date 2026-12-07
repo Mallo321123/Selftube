@@ -2,19 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, type Segment, type Settings, type Streams } from '../lib/api';
 import { formatDuration, thumb } from '../lib/format';
+import { getStreams, loadShaka } from '../lib/streams';
 import { Icon } from './Icon';
 
 type Shaka = any;
-let shakaLoader: Promise<Shaka> | null = null;
-function loadShaka(): Promise<Shaka> {
-  shakaLoader ??= import('shaka-player').then((m: any) => {
-    const shaka = m.default ?? m;
-    shaka.polyfill.installAll();
-    return shaka;
-  });
-  return shakaLoader;
-}
-
 export const SB_COLORS: Record<string, string> = {
   sponsor: '#00d400',
   selfpromo: '#ffff00',
@@ -201,7 +192,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
       setWaiting(true);
       let streams: Streams;
       try {
-        streams = await api<Streams>(`/api/videos/${video.id}/streams${refresh ? '?refresh=1' : ''}`);
+        streams = refresh ? await api<Streams>(`/api/videos/${video.id}/streams?refresh=1`) : await getStreams(video.id);
       } catch (e) {
         const reasons = e instanceof ApiError ? e.data?.reasons : undefined;
         setError({ msg: (e as Error).message, reasons });
@@ -251,8 +242,8 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
       const start = at ?? (startAt && startAt > 0 ? startAt : undefined);
       try {
         if (audioFile) await p.load(audioFile.url, start, audioFile.mime || 'audio/mp4');
-        else if (streams.dash) await p.load(streams.dash + (refresh ? '?refresh=1' : ''), start, 'application/dash+xml');
-        else if (streams.hls) await p.load(streams.hls + (refresh ? '?refresh=1' : ''), streams.isLive ? undefined : start, 'application/x-mpegurl');
+        else if (streams.dash) await p.load(streams.dash, start, 'application/dash+xml');
+        else if (streams.hls) await p.load(streams.hls, streams.isLive ? undefined : start, 'application/x-mpegurl');
         else if (streams.progressive[0]) await p.load(streams.progressive[0].url, start, streams.progressive[0].mime || 'video/mp4');
         else throw new Error('Keine abspielbaren Formate');
       } catch (e: any) {
