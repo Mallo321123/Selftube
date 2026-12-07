@@ -105,33 +105,44 @@ function expiryOf(url: string | undefined): number {
 }
 
 /**
+ * Range request to a video server. googlevideo often answers 302 to another of
+ * its servers (load balancing) – that is normal and has to be followed.
+ */
+async function fetchRange(url: string, range: string, headers: Record<string, string> = {}): Promise<Uint8Array | null> {
+  try {
+    for (let hop = 0; hop < 4; hop++) {
+      const res = await request(url, { headers: { ...headers, range: `bytes=${range}` }, dispatcher: ytDispatcher, headersTimeout: 8000, bodyTimeout: 8000 });
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        await res.body.dump();
+        const next = new URL(String(res.headers.location), url);
+        if (!/(^|\.)googlevideo\.com$/.test(next.hostname)) return null;
+        url = next.toString();
+        continue;
+      }
+      if (res.statusCode !== 200 && res.statusCode !== 206) {
+        await res.body.dump();
+        return null;
+      }
+      return new Uint8Array(await res.body.arrayBuffer());
+    }
+  } catch {}
+  return null;
+}
+
+/**
  * Probe: does the URL actually deliver bytes – also deep inside the file?
  * Without a PO token YouTube often serves only the first few MB and then
  * answers 403, which would break playback after a minute or two.
  */
-async function probe(url: string, length?: number): Promise<boolean> {
+export async function probe(url: string, length?: number): Promise<boolean> {
   const ranges = ['0-1023'];
-  if (length && length > 4_000_000) {
+  if (length && length > DEEP_PROBE_MIN) {
     const s = Math.floor(length * 0.85);
     ranges.push(`${s}-${s + 1023}`);
   }
-  for (const range of ranges) {
-    try {
-      const res = await request(url, {
-        method: 'GET',
-        headers: { range: `bytes=${range}` },
-        dispatcher: ytDispatcher,
-        headersTimeout: 8000,
-        bodyTimeout: 8000,
-      });
-      await res.body.dump();
-      if (res.statusCode !== 200 && res.statusCode !== 206) return false;
-    } catch {
-      return false;
-    }
-  }
-  return true;
+  return (await Promise.all(ranges.map((r) => fetchRange(url, r)))).every((b) => b !== null);
 }
+const DEEP_PROBE_MIN = 4_000_000;
 
 /** Reads init (ftyp+moov) and index (sidx) byte ranges from the head of a fragmented MP4. */
 export function parseMp4Ranges(buf: Uint8Array): { init: Range; index: Range } | null {
@@ -160,14 +171,8 @@ export function parseMp4Ranges(buf: Uint8Array): { init: Range; index: Range } |
 }
 
 async function mp4Ranges(url: string, headers: Record<string, string> = {}): Promise<{ init: Range; index: Range } | null> {
-  try {
-    const res = await request(url, { headers: { ...headers, range: 'bytes=0-65535' }, dispatcher: ytDispatcher, headersTimeout: 8000, bodyTimeout: 8000 });
-    const buf = new Uint8Array(await res.body.arrayBuffer());
-    if (res.statusCode !== 206 && res.statusCode !== 200) return null;
-    return parseMp4Ranges(buf);
-  } catch {
-    return null;
-  }
+  const buf = await fetchRange(url, '0-65535', headers);
+  return buf && parseMp4Ranges(buf);
 }
 
 function parseMime(mimeType: string): { mime: string; codecs: string } {
@@ -247,10 +252,13 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
   const adaptive = (await Promise.all(adaptiveRaw.map(conv))).filter((f): f is StreamFormat => !!f && !!f.indexRange && !!f.initRange);
   const progressive = (await Promise.all((sd.formats ?? []).map(conv))).filter((f): f is StreamFormat => !!f);
 
-  const testVideo = adaptive.filter((f) => f.hasVideo).sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0] ?? progressive[0];
+  // Probe the smallest video that is big enough for the deep check: the largest
+  // ones (4K) are rarely cached at YouTube and can take seconds to answer.
+  const size = (f: StreamFormat) => Number([...adaptiveRaw, ...(sd.formats ?? [])].find((x: any) => x.itag === f.itag)?.content_length) || 0;
+  const videos = adaptive.filter((f) => f.hasVideo).sort((a, b) => size(a) - size(b));
+  const testVideo = videos.find((f) => size(f) > DEEP_PROBE_MIN) ?? videos.at(-1) ?? progressive[0];
   if (!testVideo) throw new Error('no playable formats');
-  const raw = adaptiveRaw.find((f) => f.itag === testVideo.itag) ?? (sd.formats ?? []).find((f: any) => f.itag === testVideo.itag);
-  if (!(await probe(testVideo.url, Number(raw?.content_length) || undefined))) throw new Error('stream URL rejected (403 / PO token required)');
+  if (!(await probe(testVideo.url, size(testVideo) || undefined))) throw new Error('stream URL rejected (403 / PO token required)');
 
   return {
     source: client,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildDashManifest, parseMp4Ranges, rewriteHls } from './streams.js';
+import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
+import { buildDashManifest, parseMp4Ranges, probe, rewriteHls } from './streams.js';
 
 function box(type: string, payload: number): Uint8Array {
   const b = new Uint8Array(8 + payload);
@@ -46,4 +47,24 @@ describe('manifests', () => {
     expect(out).toContain('URI="/vp/a.googlevideo.com/init"');
     expect(out).toContain('\n/vp/b.googlevideo.com/seg/1.ts');
   });
+});
+
+describe('probe', () => {
+  const run = async (location: string, status: number) => {
+    const before = getGlobalDispatcher();
+    const agent = new MockAgent();
+    agent.disableNetConnect();
+    setGlobalDispatcher(agent);
+    agent.get('https://a.googlevideo.com').intercept({ path: '/v' }).reply(302, '', { headers: { location } });
+    agent.get('https://b.googlevideo.com').intercept({ path: '/v' }).reply(status, 'x');
+    try {
+      return await probe('https://a.googlevideo.com/v');
+    } finally {
+      setGlobalDispatcher(before);
+      await agent.close();
+    }
+  };
+  it('follows redirects between video servers', async () => expect(await run('https://b.googlevideo.com/v', 206)).toBe(true));
+  it('still rejects a 403 behind a redirect', async () => expect(await run('https://b.googlevideo.com/v', 403)).toBe(false));
+  it('does not follow redirects to other hosts', async () => expect(await run('https://evilgooglevideo.com/v', 206)).toBe(false));
 });
