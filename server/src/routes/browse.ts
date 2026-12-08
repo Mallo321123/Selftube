@@ -8,7 +8,7 @@ import { ensureChannels, enrichChannel } from '../yt/feeds.js';
 import type { FeedItem } from '../yt/normalize.js';
 import { letterAvatarSvg } from '../util/thumbs.js';
 import { applyDeArrow } from '../yt/community.js';
-import { getChannel, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
+import { getChannel, getChannelAbout, getChannelTab, getYtPlaylist, nextPage, resolveChannelId, search, suggestions, type ChannelTab } from '../yt/info.js';
 
 /**
  * Progress + AI label. `ai` applies the user's AI filter, `blocked` the channel
@@ -116,6 +116,11 @@ export async function browseRoutes(app: FastifyInstance) {
     const details = await getChannel(id);
     const sub = await sql`SELECT 1 FROM subscriptions WHERE user_id = ${user.id} AND channel_id = ${id}`;
     return { ...details, subscribed: sub.length > 0, blocked: (await blockedChannels(user.id)).ids.has(id) };
+  });
+
+  app.get('/api/channels/:id/about', async (req) => {
+    requireUser(req);
+    return getChannelAbout(await resolveChannelId(String((req.params as any).id)));
   });
 
   app.get('/api/channels/:id/:tab', async (req) => {

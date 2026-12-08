@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ChannelDetails, type FeedItem, type VideoItem } from '../lib/api';
 import { useSettings } from '../lib/auth';
 import { FeedRow, GridSkeleton, PlaylistCard, ShortCard, VideoCard } from '../components/VideoCard';
 import { Avatar, ErrorBox, Sentinel, Spinner, useDocumentTitle, useToast } from '../components/ui';
+import { RichText } from '../components/RichText';
 import { Icon } from '../components/Icon';
 import { useChannelBlock } from '../lib/blocked';
 
@@ -136,6 +137,30 @@ const TABS: [string, string][] = [
   ['playlists', 'Playlists'],
 ];
 
+function ChannelDescription({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  // "mehr" only if something is really cut off (depends on the screen width)
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const ro = new ResizeObserver(() => setCut(el.scrollHeight > el.clientHeight + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, open]);
+  return (
+    <div className="ch-desc">
+      <div ref={ref} className={open ? 'open' : 'clamp'}>{open ? <RichText text={text} /> : text}</div>
+      {(cut || open) && (
+        <button className="ch-desc-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Weniger anzeigen' : '…mehr'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Channel() {
   const { id = '', tab = 'videos' } = useParams();
   const nav = useNavigate();
@@ -143,6 +168,15 @@ export function Channel() {
   const toast = useToast();
   const settings = useSettings();
   const ch = useQuery({ queryKey: ['channel', id], queryFn: () => api<ChannelDetails>(`/api/channels/${encodeURIComponent(id)}`), staleTime: 10 * 60_000 });
+  // full description and counts; loaded separately so it doesn't delay the page
+  const about = useQuery({
+    queryKey: ['channel-about', id],
+    queryFn: () => api<Pick<ChannelDetails, 'description' | 'subscriberText' | 'videoCountText'>>(`/api/channels/${encodeURIComponent(id)}/about`),
+    enabled: !!ch.data,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const description = about.data?.description ?? ch.data?.description;
   useDocumentTitle(ch.data?.name);
   const list = useInfiniteQuery({
     queryKey: ['channel-tab', id, tab],
@@ -189,8 +223,8 @@ export function Channel() {
         {ch.data ? <Avatar src={ch.data.avatar} name={ch.data.name} size={160} /> : <div className="card-avatar" style={{ width: 160, height: 160 }} />}
         <div style={{ minWidth: 0 }}>
           <h1 className="ch-name">{ch.data?.name ?? ' '}</h1>
-          <div className="ch-meta">{[ch.data?.handle, ch.data?.subscriberText, ch.data?.videoCountText].filter(Boolean).join(' • ')}</div>
-          {ch.data?.description && <div className="ch-desc">{ch.data.description}</div>}
+          <div className="ch-meta">{[ch.data?.handle, about.data?.subscriberText ?? ch.data?.subscriberText, about.data?.videoCountText ?? ch.data?.videoCountText].filter(Boolean).join(' • ')}</div>
+          {description && <ChannelDescription key={id} text={description} />}
           <button className={`pill ${subscribed ? '' : 'primary'}`} onClick={toggleSub} disabled={!ch.data}>
             {subscribed && <Icon name="bell" size={20} />}
             {subscribed ? 'Abonniert' : 'Abonnieren'}

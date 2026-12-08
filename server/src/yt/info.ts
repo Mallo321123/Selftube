@@ -226,7 +226,7 @@ const channelCache = new TtlCache<{ details: ChannelDetails; ch: any }>(300, 30 
 export async function resolveChannelId(idOrHandle: string): Promise<string> {
   if (/^UC[\w-]{22}$/.test(idOrHandle)) return idOrHandle;
   const handle = idOrHandle.startsWith('@') ? idOrHandle : `@${idOrHandle}`;
-  const ep: any = await (await yt()).resolveURL(`https://www.youtube.com/${encodeURIComponent(handle)}`);
+  const ep: any = await (await yt()).resolveURL(`https://www.youtube.com/@${encodeURIComponent(handle.slice(1))}`);
   const id = ep?.payload?.browseId;
   if (!id) throw Object.assign(new Error('Kanal nicht gefunden'), { statusCode: 404 });
   return id;
@@ -278,6 +278,28 @@ async function loadChannel(id: string) {
 
 export async function getChannel(id: string): Promise<ChannelDetails> {
   return (await loadChannel(id)).details;
+}
+
+export interface ChannelAbout {
+  description?: string;
+  subscriberText?: string;
+  videoCountText?: string;
+}
+
+const aboutCache = new TtlCache<ChannelAbout>(300, 30 * 60_000);
+
+/** "About" panel: the channel data itself only has a shortened description. */
+export function getChannelAbout(id: string): Promise<ChannelAbout> {
+  return aboutCache.wrap(id, async () => {
+    const { ch } = await loadChannel(id);
+    const about: any = await ch.getAbout();
+    const m = about?.metadata ?? about;
+    return {
+      description: txt(m?.description)?.trim() || undefined,
+      subscriberText: txt(m?.subscriber_count),
+      videoCountText: txt(m?.video_count),
+    };
+  });
 }
 
 

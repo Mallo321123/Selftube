@@ -3,11 +3,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Comment, type VideoDetails, type VideoItem } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { compactNumber, formatDuration, linkify, thumb } from '../lib/format';
+import { compactNumber, formatDuration, thumb } from '../lib/format';
 import { loadShaka, prefetchStreams } from '../lib/streams';
 import { Player } from '../components/Player';
 import { CompactVideo, videoHref } from '../components/VideoCard';
 import { SaveDialog } from '../components/SaveDialog';
+import { RichText, seekTo } from '../components/RichText';
 import { Transcript } from '../components/Transcript';
 import { ArchiveActions } from '../components/ArchiveActions';
 import { Icon } from '../components/Icon';
@@ -19,39 +20,6 @@ function parseT(t: string | null): number | undefined {
   const m = t.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
   if (!m) return undefined;
   return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
-}
-
-function seekTo(t: number, scroll = true) {
-  const v = document.querySelector<HTMLVideoElement>('.player-shell video');
-  if (v) {
-    v.currentTime = t;
-    void v.play().catch(() => {});
-    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-}
-
-export function RichText({ text }: { text: string }) {
-  return (
-    <>
-      {linkify(text).map((p, i) =>
-        typeof p === 'string' ? (
-          <span key={i}>{p}</span>
-        ) : p.time != null ? (
-          <a key={i} href="#" onClick={(e) => (e.preventDefault(), seekTo(p.time!))}>
-            {p.text}
-          </a>
-        ) : p.href.startsWith('/') ? (
-          <Link key={i} to={p.href}>
-            {p.text}
-          </Link>
-        ) : (
-          <a key={i} href={p.href} target="_blank" rel="noopener noreferrer nofollow">
-            {p.text}
-          </a>
-        ),
-      )}
-    </>
-  );
 }
 
 function SubscribeButton({ channelId, channelName, subscribed }: { channelId?: string; channelName?: string; subscribed: boolean }) {
