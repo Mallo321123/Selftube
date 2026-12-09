@@ -204,7 +204,8 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
       const audioFile = audioMode ? streams.audio : null;
       // muxed-only sources (archive, fallback 360p) can't drop the video – they still play, just not lighter
       const canDropVideo = !audioFile && !!(streams.dash || streams.hls);
-      setSource(`${audioFile ? 'Archiv (Ton)' : streams.source}${audioMode ? ' · nur Ton' : ''}`);
+      const took = streams.loadMs && streams.loadMs >= 500 ? ` · ${(streams.loadMs / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s` : '';
+      setSource(`${audioFile ? 'Archiv (Ton)' : streams.source}${took}${audioMode ? ' · nur Ton' : ''}`);
       const shaka = await loadShaka();
       shakaRef.current = shaka;
       if (!playerRef.current) {

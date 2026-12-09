@@ -85,6 +85,8 @@ export interface VideoDetails {
 
 export interface Streams {
   source: string;
+  /** server time to resolve the streams (about 0 when cached) */
+  loadMs?: number;
   isLive: boolean;
   durationS: number;
   dash: string | null;

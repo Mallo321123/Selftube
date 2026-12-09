@@ -682,7 +682,7 @@ function ArchiveAdmin() {
 function AdminSettings() {
   const toast = useToast();
   const users = useQuery({ queryKey: ['admin-users'], queryFn: () => api<{ users: any[]; registration: 'open' | 'closed' }>('/api/admin/users') });
-  const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean; pot?: { enabled: boolean; reachable?: boolean; version?: string; lastOk?: string; lastError?: string; cached: number } }>('/api/health/streams') });
+  const health = useQuery({ queryKey: ['stream-health'], queryFn: () => api<{ clients: string[]; health: Record<string, { ok: number; fails: number; lastFail: number }>; ytdlp: boolean; pot?: { enabled: boolean; reachable?: boolean; version?: string; lastOk?: string; lastError?: string; cached: number }; slow?: { at: string; kind: 'streams' | 'details'; ms: number; steps: { step: string; ms: number; ok: boolean; note?: string }[] }[] }>('/api/health/streams') });
   const vpn = useQuery({
     queryKey: ['vpn'],
     queryFn: () =>
@@ -921,9 +921,44 @@ function AdminSettings() {
           ))}
         </tbody>
       </table>
+      <h3 style={{ marginTop: 32 }}>Langsame Ladevorgänge</h3>
+      <p className="muted">Alles über 4 s seit dem letzten Serverstart, mit den einzelnen Schritten (ohne Video-IDs).</p>
+      {health.data?.slow?.length ? (
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Zeit</th>
+              <th>Was</th>
+              <th>Dauer</th>
+              <th>Schritte</th>
+            </tr>
+          </thead>
+          <tbody>
+            {health.data.slow.map((l, i) => (
+              <tr key={i}>
+                <td>{new Date(l.at).toLocaleTimeString('de-DE')}</td>
+                <td>{l.kind === 'streams' ? 'Stream' : 'Details'}</td>
+                <td>{sec(l.ms)}</td>
+                <td className="muted">
+                  {l.steps.map((st, j) => (
+                    <div key={j}>
+                      {st.ok ? '✓' : '✗'} {st.step}: {sec(st.ms)}
+                      {st.note ? ` – ${st.note}` : ''}
+                    </div>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">Keine.</p>
+      )}
     </>
   );
 }
+
+const sec = (ms: number) => `${(ms / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s`;
 
 const SECTIONS: [string, string, IconName, () => ReactNode][] = [
   ['player', 'Wiedergabe', 'play', () => <PlayerSettings />],

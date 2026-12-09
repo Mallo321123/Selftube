@@ -10,7 +10,7 @@ import { requireAdmin, requireUser } from '../auth.js';
 import { rotateVpn, vpnState, vpnSummary } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
-import { buildDashManifest, configuredClients, getStreams, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
+import { buildDashManifest, configuredClients, getStreams, recentSlowLoads, recordLoad, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { potStatus } from '../yt/potoken.js';
 import { getComments, getReplies } from '../yt/info.js';
 import { fetchCaption, fetchThumb, UA } from '../yt/assets.js';
@@ -100,7 +100,12 @@ export async function mediaRoutes(app: FastifyInstance) {
     const id = VIDEO_ID.parse((req.params as any).id);
     // started first so it runs alongside the details; the player waits for this response
     const brandingP = user.settings.extras.dearrowTitles ? getBranding(id) : Promise.resolve<{ title?: string }>({});
-    const d = await videoDetails(user.id, id);
+    const t0 = Date.now();
+    const d = await videoDetails(user.id, id).catch((e) => {
+      recordLoad('details', Date.now() - t0, [{ step: 'Videodetails von YouTube', ms: Date.now() - t0, ok: false, note: String(e?.message ?? e).slice(0, 120) }]);
+      throw e;
+    });
+    recordLoad('details', Date.now() - t0, [{ step: 'Videodetails von YouTube', ms: Date.now() - t0, ok: true }]);
     const relatedP = applyDeArrow(
       user.settings,
       filterAi(user.settings, await attachProgress(user.id, await dropHidden(user.id, dropBlocked(await blockedChannels(user.id), filterKinds(user.settings, d.related.map((r) => ({ ...r }))))))),
@@ -163,10 +168,13 @@ export async function mediaRoutes(app: FastifyInstance) {
       };
     }
     try {
+      const t0 = Date.now();
       const s = await getStreams(id, refresh);
+      const loadMs = Date.now() - t0;
       const best = s.progressive.sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
       return {
         source: s.source,
+        loadMs,
         isLive: s.isLive,
         durationS: s.durationS,
         dash: s.adaptive.length > 0 ? `/api/videos/${id}/manifest.mpd` : null,
@@ -229,8 +237,8 @@ export async function mediaRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/health/streams', async (req) => {
-    requireUser(req);
-    return { clients: configuredClients(), health: streamHealth(), ytdlp: config.ytdlpEnabled, pot: await potStatus() };
+    const user = requireUser(req);
+    return { clients: configuredClients(), health: streamHealth(), ytdlp: config.ytdlpEnabled, pot: await potStatus(), slow: user.isAdmin ? recentSlowLoads() : [] };
   });
 
   // ---------- proxies (no auth cookie check on media for <video>/<img> performance would be nice,

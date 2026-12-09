@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { TtlCache } from '../util/cache.js';
 import { sql } from '../db.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
-import { isBotCheck, isBotWall, onVpnRotated, reportBotSignal, rotateVpn, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
+import { isBotCheck, isBotWall, onVpnRotated, reportBotSignal, rotateVpn, rotationRunning, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
 import { clearPoTokens, getPoToken, potEnabled } from './potoken.js';
 
 const execFileP = promisify(execFile);
@@ -52,6 +52,42 @@ export class StreamError extends Error {
 }
 
 const cache = new TtlCache<ResolvedStreams>(300);
+
+// ---------- load timing (to find out where slow loads spend their time) ----------
+export interface LoadStep {
+  step: string;
+  ms: number;
+  ok: boolean;
+  note?: string;
+}
+export interface SlowLoad {
+  at: string;
+  kind: 'streams' | 'details';
+  ms: number;
+  steps: LoadStep[];
+}
+const SLOW_MS = 4000;
+const slowLoads: SlowLoad[] = [];
+
+/** Keeps the last slow loads (without video IDs) for the admin page. */
+export function recordLoad(kind: SlowLoad['kind'], ms: number, steps: LoadStep[]): void {
+  if (ms < SLOW_MS) return;
+  slowLoads.unshift({ at: new Date().toISOString(), kind, ms, steps });
+  slowLoads.length = Math.min(slowLoads.length, 20);
+}
+export const recentSlowLoads = (): SlowLoad[] => slowLoads;
+
+async function timed<T>(steps: LoadStep[], step: string, fn: () => Promise<T>): Promise<T> {
+  const t = Date.now();
+  try {
+    const r = await fn();
+    steps.push({ step, ms: Date.now() - t, ok: true });
+    return r;
+  } catch (e: any) {
+    steps.push({ step, ms: Date.now() - t, ok: false, note: String(e?.stderr || e?.message || e).trim().split('\n').pop()?.slice(0, 120) });
+    throw e;
+  }
+}
 
 /** Health stats + circuit breaker so failing clients don't slow down every request. */
 const clientHealth = new Map<string, { lastFail: number; fails: number; ok: number; streak: number }>();
@@ -370,14 +406,14 @@ async function viaYtdlp(id: string): Promise<ResolvedStreams> {
 /** Only one muxed file (e.g. MWEB's 360p): playable, but no quality selection. */
 const isWeak = (r: ResolvedStreams) => !r.isLive && r.adaptive.length === 0 && !r.hlsUrl;
 
-async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; innertubeBot: boolean }> {
+async function resolveOnce(id: string, steps: LoadStep[]): Promise<{ result: ResolvedStreams; innertubeBot: boolean }> {
   const reasons: string[] = [];
   // A progressive-only result is kept as a last resort: yt-dlp usually still
   // finds a DASH/HLS source with every quality.
   let weak: ResolvedStreams | undefined;
   for (const client of orderedClients()) {
     try {
-      const r = await viaInnertube(id, client);
+      const r = await timed(steps, client, () => viaInnertube(id, client));
       mark(client, true);
       if (!isWeak(r)) return { result: r, innertubeBot: false };
       weak ??= r;
@@ -395,7 +431,7 @@ async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; inner
   const innertubeBot = isBotCheck(reasons);
   if (config.ytdlpEnabled) {
     try {
-      const r = await viaYtdlp(id);
+      const r = await timed(steps, 'yt-dlp', () => viaYtdlp(id));
       if (!isWeak(r) || !weak) return { result: r, innertubeBot };
     } catch (e: any) {
       reasons.push(`yt-dlp: ${String(e?.stderr || e?.message || e).trim().split('\n').pop()?.slice(0, 200)}`);
@@ -406,10 +442,20 @@ async function resolveOnce(id: string): Promise<{ result: ResolvedStreams; inner
 }
 
 async function resolve(id: string): Promise<ResolvedStreams> {
-  // Don't fire requests into a tunnel that is being rebuilt.
-  await waitForRotation();
+  const steps: LoadStep[] = [];
+  const t0 = Date.now();
   try {
-    const { result, innertubeBot } = await resolveOnce(id);
+    return await resolveSteps(id, steps);
+  } finally {
+    recordLoad('streams', Date.now() - t0, steps);
+  }
+}
+
+async function resolveSteps(id: string, steps: LoadStep[]): Promise<ResolvedStreams> {
+  // Don't fire requests into a tunnel that is being rebuilt.
+  if (rotationRunning()) await timed(steps, 'Warten auf VPN-Wechsel', waitForRotation);
+  try {
+    const { result, innertubeBot } = await resolveOnce(id, steps);
     reportBotSignal(innertubeBot);
     return result;
   } catch (e) {
@@ -417,9 +463,9 @@ async function resolve(id: string): Promise<ResolvedStreams> {
     reportBotSignal(true);
     // Nothing worked and YouTube is bot-checking this IP: switch to a verified
     // VPN server (several attempts if needed) and retry once.
-    if (config.vpn.autoRotate && (await rotateVpn('Bot-Prüfung – kein Abrufweg funktionierte'))) {
+    if (config.vpn.autoRotate && (await timed(steps, 'VPN-Wechsel (Bot-Prüfung)', () => rotateVpn('Bot-Prüfung – kein Abrufweg funktionierte')))) {
       try {
-        return (await resolveOnce(id)).result;
+        return (await resolveOnce(id, steps)).result;
       } catch (e2) {
         e = e2;
       }
