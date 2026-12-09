@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, type Segment, type Settings, type Streams } from '../lib/api';
 import { formatDuration, thumb } from '../lib/format';
-import { getStreams, loadShaka } from '../lib/streams';
+import { getStreams, loadShaka, preferredAudio } from '../lib/streams';
 import { Icon } from './Icon';
 
 type Shaka = any;
@@ -236,7 +236,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         },
         abr: { enabled: quality === 'auto', defaultBandwidthEstimate: 8_000_000 },
         preferredVideo: CODEC_PREF[settings.player.codec].map((codec) => ({ codec })),
-        preferredAudio: settings.player.audioLang !== 'original' ? [{ language: settings.player.audioLang }] : [],
+        preferredAudio: preferredAudio(settings),
         manifest: { dash: { ignoreMinBufferTime: true }, disableVideo: audioMode && canDropVideo },
       });
       const start = at ?? (startAt && startAt > 0 ? startAt : undefined);

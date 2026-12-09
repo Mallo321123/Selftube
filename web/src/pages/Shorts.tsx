@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api, type VideoDetails, type VideoItem } from '../lib/api';
 import { useSettings } from '../lib/auth';
-import { getStreams, loadShaka, prefetchStreams } from '../lib/streams';
+import { getStreams, loadShaka, prefetchStreams, preferredAudio } from '../lib/streams';
 import { compactNumber } from '../lib/format';
 import { Icon } from '../components/Icon';
 import { Avatar, Sentinel, Spinner, useDocumentTitle, useToast } from '../components/ui';
@@ -51,6 +51,7 @@ function ShortPlayer({ v, active, near, muted, setMuted }: { v: VideoItem; activ
         await player.attach(el);
         player.configure({
           abr: { enabled: true, defaultBandwidthEstimate: 4_000_000 },
+          preferredAudio: preferredAudio(settings),
           streaming: { bufferingGoal: activeRef.current ? 15 : 4, rebufferingGoal: 0.5 },
           manifest: { dash: { ignoreMinBufferTime: true } },
         });

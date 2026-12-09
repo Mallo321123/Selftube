@@ -1,4 +1,4 @@
-import { api, type Streams } from './api';
+import { api, type Settings, type Streams } from './api';
 
 let shakaP: Promise<any> | null = null;
 export const loadShaka = (): Promise<any> =>
@@ -29,3 +29,10 @@ export function getStreams(id: string): Promise<Streams> {
   warm.delete(id);
   return p ?? api<Streams>(`/api/videos/${id}/streams`);
 }
+
+/**
+ * Shaka's audio preference. "original" must be an empty list: shaka's built-in
+ * default is one empty entry, which matches every track, so it would play an
+ * arbitrary (often auto-dubbed) one instead of the track marked as main.
+ */
+export const preferredAudio = (s: Settings) => (s.player.audioLang !== 'original' ? [{ language: s.player.audioLang }] : []);
