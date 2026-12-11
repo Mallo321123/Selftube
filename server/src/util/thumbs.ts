@@ -3,7 +3,9 @@
 
 const THUMB_HOST = /^i\d?\.ytimg\.com$/;
 const THUMB_NAMES = ['default', 'mqdefault', 'hqdefault', 'sddefault', 'maxresdefault', 'oardefault', 'hq720', 'frame0', 'hq1', 'hq2', 'hq3'] as const;
-const THUMB_PATH = new RegExp(`^/vi/([\\w-]{11})/(${THUMB_NAMES.join('|')})\\.jpg$`);
+// Variants: "_custom_1" … (one of several thumbnails the creator is testing), "_live" (running stream)
+const VARIANT = /_(?:custom_\d{1,2}|live)$/;
+const THUMB_PATH = new RegExp(`^/vi/([\\w-]{11})/((?:${THUMB_NAMES.join('|')})(?:_custom_\\d{1,2}|_live)?)\\.jpg$`);
 // YouTube's own signed thumbnail URLs carry sqp/rs parameters – nothing else is allowed.
 const ALLOWED_QUERY = new Set(['sqp', 'rs', 'v', 'usqp', 'days_since_epoch']);
 
@@ -35,6 +37,7 @@ export function parseThumb(host: string, pathAndQuery: string): ThumbRef | null 
 
 /** Sizes to try, best first. hqdefault exists for every video. */
 export function thumbFallbacks(name: string): string[] {
+  if (VARIANT.test(name)) return [name, ...thumbFallbacks(name.replace(VARIANT, ''))];
   switch (name) {
     case 'maxresdefault':
       return ['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault'];

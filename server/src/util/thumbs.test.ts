@@ -11,6 +11,12 @@ describe('parseThumb', () => {
     expect(parseThumb('i.ytimg.com', '/vi/dQw4w9WgXcQ/hq720.jpg?sqp=-oaymwEc&rs=AOn4CLD')?.query).toBe('sqp=-oaymwEc&rs=AOn4CLD');
   });
 
+  it('accepts test and live variants', () => {
+    expect(parseThumb('i.ytimg.com', '/vi/dQw4w9WgXcQ/hqdefault_custom_3.jpg?sqp=-oaymwEc&rs=AOn4CLD')?.name).toBe('hqdefault_custom_3');
+    expect(parseThumb('i.ytimg.com', '/vi/dQw4w9WgXcQ/hq720_live.jpg')?.name).toBe('hq720_live');
+    expect(parseThumb('i.ytimg.com', '/vi/dQw4w9WgXcQ/hqdefault_other.jpg')).toBeNull();
+  });
+
   it('rejects everything else', () => {
     expect(parseThumb('yt3.ggpht.com', '/vi/dQw4w9WgXcQ/hqdefault.jpg')).toBeNull(); // avatars stay private
     expect(parseThumb('i.ytimg.com', '/sb/dQw4w9WgXcQ/storyboard3_L0/default.jpg')).toBeNull();
@@ -25,6 +31,7 @@ describe('fallbacks', () => {
   it('always ends at a size every video has', () => {
     expect(thumbFallbacks('maxresdefault')).toEqual(['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault']);
     expect(thumbFallbacks('oardefault')).toEqual(['oardefault', 'hqdefault', 'mqdefault']);
+    expect(thumbFallbacks('hqdefault_custom_3')).toEqual(['hqdefault_custom_3', 'hqdefault', 'mqdefault']);
   });
 
   it('keeps the signature only on the requested size', () => {
