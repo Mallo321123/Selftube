@@ -1,3 +1,4 @@
+import { installCachedDecodingInfo } from './capabilities';
 import { api, type Settings, type Streams } from './api';
 
 let shakaP: Promise<any> | null = null;
@@ -5,6 +6,7 @@ export const loadShaka = (): Promise<any> =>
   (shakaP ??= import('shaka-player').then((m: any) => {
     const shaka = m.default ?? m;
     shaka.polyfill.installAll();
+    installCachedDecodingInfo();
     return shaka;
   }));
 
