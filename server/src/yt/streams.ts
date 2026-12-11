@@ -6,6 +6,7 @@ import { TtlCache } from '../util/cache.js';
 import { sql } from '../db.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
 import { isBotCheck, isBotWall, onVpnRotated, reportBotSignal, rotateVpn, rotationRunning, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
+import { encodeMesh, parseProjection } from './projection.js';
 import { clearPoTokens, getPoToken, potEnabled } from './potoken.js';
 
 const execFileP = promisify(execFile);
@@ -43,6 +44,8 @@ export interface ResolvedStreams {
   progressive: StreamFormat[];
   hlsUrl?: string;
   expiresAt: number;
+  /** 360°/VR180 video: needs the mesh from getProjection() to be shown properly */
+  spherical?: boolean;
 }
 
 export class StreamError extends Error {
@@ -304,6 +307,7 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
     progressive,
     hlsUrl: sd.hls_manifest_url ?? undefined,
     expiresAt: expiryOf(testVideo.url),
+    spherical: adaptiveRaw.some((f) => f.projection_type === 'MESH' || f.projection_type === 'EQUIRECTANGULAR'),
   };
 }
 
@@ -552,6 +556,24 @@ export function getStreams(id: string, refresh = false): Promise<ResolvedStreams
   if (refresh) cache.delete(id);
   // a fallback-quality result is only kept briefly, so the next attempt can find a better source
   return cache.wrap(id, () => resolve(id), (r) => (isWeak(r) ? 10 * 60_000 : Math.max(60_000, Math.min(r.expiresAt - Date.now() - 30 * 60_000, 5 * 3600_000))));
+}
+
+const projections = new TtlCache<Buffer | null>(50, 60 * 60_000);
+
+/** How a 360° video is wrapped around the viewer (read from the header of one of its files). */
+export function getProjection(id: string): Promise<Buffer | null> {
+  return projections.wrap(id, async () => {
+    const s = await getStreams(id);
+    const f = s.spherical && s.adaptive.find((x) => x.hasVideo && x.mime === 'video/mp4' && x.initRange);
+    if (!f) return null;
+    const init = await fetchRange(f.url, `0-${f.initRange!.end}`);
+    try {
+      const mesh = init && parseProjection(init);
+      return mesh ? encodeMesh(mesh) : null;
+    } catch {
+      return null; // unknown or broken mesh: the player shows the flat picture
+    }
+  }, (v) => (v ? 60 * 60_000 : 60_000));
 }
 
 // ---------- manifest helpers ----------

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, ApiError, type Segment, type Settings, type Streams } from '../lib/api';
 import { formatDuration, thumb } from '../lib/format';
 import { getStreams, loadShaka, preferredAudio } from '../lib/streams';
+import { maxSphereWidth, SphereView } from './SphereView';
 import { Icon } from './Icon';
 
 type Shaka = any;
@@ -145,6 +146,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
   // audio-only mode: DASH/HLS without video tracks (saves bandwidth, lock-screen playback)
   const [audioOnly, setAudioOnly] = useState(() => localStorage.getItem('st-audio-only') === '1');
   const audioOnlyRef = useRef(audioOnly);
+  const [sphere, setSphere] = useState(false);
   const textTracks = useRef<Map<string, any>>(new Map());
   const skippedOnce = useRef<Set<string>>(new Set());
   const osdTimer = useRef(0);
@@ -201,6 +203,8 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
       }
       streamsRef.current = streams;
       const audioMode = audioOnlyRef.current;
+      const spherical = !!streams.spherical && !audioMode && maxSphereWidth() > 0;
+      setSphere(spherical);
       const audioFile = audioMode ? streams.audio : null;
       // muxed-only sources (archive, fallback 360p) can't drop the video – they still play, just not lighter
       const canDropVideo = !audioFile && !!(streams.dash || streams.hls);
@@ -235,7 +239,13 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
           bufferBehind: 30,
           retryParameters: { maxAttempts: 4, baseDelay: 400, backoffFactor: 2, timeout: 20000 },
         },
-        abr: { enabled: quality === 'auto', defaultBandwidthEstimate: 8_000_000 },
+        abr: {
+          enabled: quality === 'auto',
+          defaultBandwidthEstimate: 8_000_000,
+          // 8K frames would have to be copied to the graphics card one by one
+          restrictions: { maxWidth: spherical ? 3840 : Infinity },
+        },
+        restrictions: { maxWidth: spherical ? maxSphereWidth() : Infinity },
         preferredVideo: CODEC_PREF[settings.player.codec].map((codec) => ({ codec })),
         preferredAudio: preferredAudio(settings),
         manifest: { dash: { ignoreMinBufferTime: true }, disableVideo: audioMode && canDropVideo },
@@ -610,6 +620,15 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         }}
         onDoubleClick={toggleFullscreen}
       />
+      {sphere && (
+        <SphereView
+          key={video.id}
+          videoId={video.id}
+          videoRef={videoRef}
+          onClick={() => (menu ? setMenu(null) : togglePlay())}
+          onDoubleClick={toggleFullscreen}
+        />
+      )}
 
       {audioOnly && (
         <div className="p-audio">

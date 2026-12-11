@@ -154,7 +154,7 @@ function PlayerSettings() {
       </Row>
       <div className="card-box muted" style={{ fontSize: 13, lineHeight: '20px' }}>
         <b>Tastenkürzel:</b> Leertaste/K Play/Pause · J/L ±10 s · ←/→ ±5 s · ↑/↓ Lautstärke · M stumm · F Vollbild · T Kinomodus · C Untertitel · Umschalt+N
-        nächstes Video · &lt;/&gt; Geschwindigkeit · 0–9 springen · / Suche
+        nächstes Video · &lt;/&gt; Geschwindigkeit · 0–9 springen · / Suche · bei 360°-Videos W/A/S/D umsehen, +/− zoomen
       </div>
     </>
   );

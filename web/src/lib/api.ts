@@ -87,6 +87,8 @@ export interface Streams {
   source: string;
   /** server time to resolve the streams (about 0 when cached) */
   loadMs?: number;
+  /** 360°/VR180 video */
+  spherical?: boolean;
   isLive: boolean;
   durationS: number;
   dash: string | null;

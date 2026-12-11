@@ -10,7 +10,7 @@ import { requireAdmin, requireUser } from '../auth.js';
 import { rotateVpn, vpnState, vpnSummary } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
 import { ytDispatcher } from '../yt/client.js';
-import { buildDashManifest, configuredClients, getStreams, recentSlowLoads, recordLoad, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
+import { buildDashManifest, configuredClients, getProjection, getStreams, recentSlowLoads, recordLoad, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { potStatus } from '../yt/potoken.js';
 import { getComments, getReplies } from '../yt/info.js';
 import { fetchCaption, fetchThumb, UA } from '../yt/assets.js';
@@ -177,6 +177,7 @@ export async function mediaRoutes(app: FastifyInstance) {
         loadMs,
         isLive: s.isLive,
         durationS: s.durationS,
+        spherical: !!s.spherical,
         dash: s.adaptive.length > 0 ? `/api/videos/${id}/manifest.mpd` : null,
         hls: s.hlsUrl ? `/api/videos/${id}/master.m3u8` : null,
         progressive: best.map((f) => ({ url: `/vp/${new URL(f.url).hostname}${new URL(f.url).pathname}${new URL(f.url).search}`, height: f.height, mime: f.mime })),
@@ -200,6 +201,19 @@ export async function mediaRoutes(app: FastifyInstance) {
       const s = await getStreams(id, (req.query as any)?.refresh === '1');
       if (s.adaptive.length === 0) return reply.code(404).send({ error: 'Kein DASH verfügbar' });
       return reply.header('content-type', 'application/dash+xml').header('cache-control', 'no-store').send(buildDashManifest(s));
+    } catch (e) {
+      return streamErrorReply(reply, e);
+    }
+  });
+
+  // 360° videos: mesh that the player projects the picture onto
+  app.get('/api/videos/:id/projection', async (req, reply) => {
+    requireUser(req);
+    const id = VIDEO_ID.parse((req.params as any).id);
+    try {
+      const mesh = await getProjection(id);
+      if (!mesh) return reply.code(404).send({ error: 'Kein 360°-Video' });
+      return reply.header('content-type', 'application/octet-stream').header('cache-control', 'private, max-age=3600').send(mesh);
     } catch (e) {
       return streamErrorReply(reply, e);
     }
