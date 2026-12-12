@@ -15,7 +15,7 @@ import { config } from '../config.js';
 import { getStreams, ytdlpBaseArgs } from '../yt/streams.js';
 import { isBotWall, rotateVpn, vpnEnabled, waitForRotation } from '../yt/vpn.js';
 import { cleanupMeta, completeMeta, saveMeta } from './meta.js';
-import { downloadSpherical, fileProjection } from './spherical.js';
+import { downloadSpherical, fileProjection, pickFormats } from './spherical.js';
 
 export const QUALITIES = ['2160', '1440', '1080', '720', '480', '360', '240', '144', 'audio'] as const;
 export type Quality = (typeof QUALITIES)[number];
@@ -427,7 +427,14 @@ async function runJob(job: { id: number; videoId: string; quality: Quality; atte
       `https://www.youtube.com/watch?v=${job.videoId}`,
     ];
     // 360°: yt-dlp would mostly get YouTube's flat front view, so the player's sources are used
-    const sphere = job.quality === 'audio' ? null : await getStreams(job.videoId).then((s) => (s.spherical && !s.isLive ? s : null)).catch(() => null);
+    let sphere = job.quality === 'audio' ? null : await getStreams(job.videoId).then((s) => (s.spherical && !s.isLive ? s : null)).catch(() => null);
+    if (sphere) {
+      // yt-dlp often has the panorama only in 4K: ask the other clients again before downloading a much bigger file
+      const fits = (s: typeof sphere) => (pickFormats(s!, Number(job.quality))?.video.height ?? Infinity) <= Number(job.quality);
+      if (!fits(sphere)) sphere = await getStreams(job.videoId, true).then((s) => (s.spherical && fits(s) ? s : sphere)).catch(() => sphere);
+      const pick = pickFormats(sphere!, Number(job.quality));
+      log(`archive: ${job.videoId} (${job.quality}) 360°, ${pick?.video.height ?? '?'}p ${pick?.video.codecs ?? ''} from ${sphere!.source}`);
+    }
     const parts = job.quality === 'audio' ? 1 : 2;
     let part = -1;
     let lastFormat = '';
