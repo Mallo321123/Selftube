@@ -2,7 +2,8 @@
 // Everything is defensive: YouTube changes its renderers often and a single
 // broken item must never break a whole page.
 
-export type VideoKind = 'video' | 'short' | 'live' | 'upcoming';
+/** 'upcoming' = scheduled live stream, 'premiere' = scheduled or running premiere */
+export type VideoKind = 'video' | 'short' | 'live' | 'upcoming' | 'premiere';
 
 export interface VideoItem {
   type: 'video';
@@ -17,6 +18,8 @@ export interface VideoItem {
   publishedText?: string;
   publishedAt?: string;
   kind: VideoKind;
+  /** start of a premiere or scheduled stream */
+  scheduledAt?: string;
   thumbnail?: string;
   progress?: { pos: number; dur: number | null };
   /** 'label' = YouTube's "Made with AI" disclosure, 'title' = the title says so. */
@@ -135,6 +138,8 @@ function lockup(n: any): FeedItem | null {
   if (n.content_type && n.content_type !== 'VIDEO') return null;
 
   const isLive = badges.some((b) => /LIVE/i.test(b.badge_style ?? '') || /^live$/i.test(txt(b.text) ?? ''));
+  const upcoming = badges.some((b) => /^(anstehend|upcoming|bald)$/i.test(txt(b.text) ?? ''));
+  const premiere = (upcoming || isLive) && parts.flat().some((p) => /^premiere/i.test(p));
   const avatar = meta?.image?.avatar?.image ?? meta?.image?.image;
   const second = parts[1] ?? [];
   return {
@@ -147,7 +152,7 @@ function lockup(n: any): FeedItem | null {
     durationS: parseDuration(badgeText),
     viewsText: second[0],
     publishedText: second[1],
-    kind: isLive ? 'live' : 'video',
+    kind: premiere ? 'premiere' : upcoming ? 'upcoming' : isLive ? 'live' : 'video',
     thumbnail: proxImg(best(img)),
   };
 }
@@ -166,15 +171,19 @@ export function normalizeNode(n: any): FeedItem | null {
         if (!id) return null;
         const live = n.is_live || txt(n.duration) === 'LIVE' || n.badges?.some?.((b: any) => /LIVE/.test(b.style ?? ''));
         const upcoming = !!n.upcoming || n.is_upcoming;
+        const durationS = n.duration?.seconds || parseDuration(txt(n.duration) ?? txt(n.length_text));
+        // a premiere already has its length, a scheduled stream doesn't
+        const premiere = (upcoming || live) && (!!n.is_premiere || (upcoming && !!durationS));
         return {
           type: 'video',
           id,
           title: txt(n.title) ?? '',
           ...author(n.author),
-          durationS: n.duration?.seconds || parseDuration(txt(n.duration) ?? txt(n.length_text)),
+          durationS,
           viewsText: txt(n.short_view_count) || txt(n.view_count),
           publishedText: txt(n.published),
-          kind: upcoming ? 'upcoming' : live ? 'live' : 'video',
+          kind: premiere ? 'premiere' : upcoming ? 'upcoming' : live ? 'live' : 'video',
+          scheduledAt: n.upcoming instanceof Date ? n.upcoming.toISOString() : undefined,
           thumbnail: proxImg(best(n.thumbnails)),
         };
       }

@@ -17,6 +17,7 @@ export function compactNumber(n: number): string {
 }
 
 export function viewsLabel(v: { viewsText?: string; views?: number; kind?: string }): string | undefined {
+  if ((v.kind === 'premiere' || v.kind === 'upcoming') && !v.viewsText && !v.views) return undefined; // "0 Aufrufe"
   if (v.viewsText) return /^[\d.,\s]+(Tsd\.|Mio\.|Mrd\.)?$/.test(v.viewsText.trim()) ? `${v.viewsText} Aufrufe` : v.viewsText;
   if (v.views != null) return `${compactNumber(v.views)} Aufrufe`;
   return undefined;
@@ -40,8 +41,34 @@ export function relativeTime(iso: string | undefined): string | undefined {
   return 'gerade eben';
 }
 
-export function publishedLabel(v: { publishedText?: string; publishedAt?: string }): string | undefined {
+export function publishedLabel(v: { publishedText?: string; publishedAt?: string; kind?: string; scheduledAt?: string }): string | undefined {
+  if (v.scheduledAt && (v.kind === 'premiere' || v.kind === 'upcoming')) {
+    const what = v.kind === 'premiere' ? 'Premiere' : 'Livestream';
+    return Date.parse(v.scheduledAt) > Date.now() ? `${what} ${startLabel(v.scheduledAt)}` : `${what} läuft`;
+  }
   return v.publishedText || relativeTime(v.publishedAt);
+}
+
+/** "heute um 13:00", "morgen um 9:30", "am 24.12. um 20:00" */
+export function startLabel(iso: string): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days === 0) return `heute um ${time}`;
+  if (days === 1) return `morgen um ${time}`;
+  return `am ${d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', ...(days > 300 ? { year: 'numeric' } : {}) })} um ${time}`;
+}
+
+/** "in 2 Std. 5 Min.", "in 45 Sek." */
+export function countdown(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return `in ${d} ${d === 1 ? 'Tag' : 'Tagen'}${h ? ` ${h} Std.` : ''}`;
+  if (h) return `in ${h} Std.${m ? ` ${m} Min.` : ''}`;
+  if (m) return `in ${m} Min.`;
+  return `in ${s} Sek.`;
 }
 
 export function dayLabel(iso: string): string {

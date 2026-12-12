@@ -173,8 +173,11 @@ function ContentSettings() {
       <Row label="Shorts anzeigen" hint="Blendet auch den Shorts-Bereich in der Seitenleiste nicht aus, aber leert Feeds">
         <Switch on={c.showShorts} onChange={(v) => set('content', { showShorts: v })} />
       </Row>
-      <Row label="Livestreams & Premieren anzeigen">
+      <Row label="Livestreams anzeigen" hint="Laufende, geplante und vergangene Livestreams">
         <Switch on={c.showLive} onChange={(v) => set('content', { showLive: v })} />
+      </Row>
+      <Row label="Premieren anzeigen" hint="Videos, die zu einem festen Zeitpunkt erstmals gezeigt werden, solange sie noch nicht gelaufen sind">
+        <Switch on={c.showPremieres} onChange={(v) => set('content', { showPremieres: v })} />
       </Row>
       <Row label="Gesehene Videos im Abo-Feed ausblenden">
         <Switch on={c.hideWatched} onChange={(v) => set('content', { hideWatched: v })} />

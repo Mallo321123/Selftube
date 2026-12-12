@@ -23,6 +23,10 @@ export interface VideoDetails {
   durationS: number;
   isLive: boolean;
   isUpcoming: boolean;
+  /** premiere instead of a live stream (scheduled or running) */
+  isPremiere?: boolean;
+  /** start of a premiere or scheduled stream */
+  scheduledAt?: string;
   keywords: string[];
   chapters: Chapter[];
   captions: CaptionTrack[];
@@ -110,17 +114,19 @@ export function getVideoDetails(id: string): Promise<VideoDetails> {
       views: bi.view_count,
       likes: bi.like_count,
       publishedText: txt(pi?.published),
-      relativeDate: txt(pi?.relative_date),
+      relativeDate: txt(pi?.relative_date) === 'N/A' ? undefined : txt(pi?.relative_date),
       durationS: bi.duration ?? 0,
       isLive: !!bi.is_live,
       isUpcoming: !!bi.is_upcoming,
+      isPremiere: (!!bi.is_upcoming || !!bi.is_live) && !bi.is_live_content,
+      scheduledAt: bi.is_upcoming && bi.start_timestamp instanceof Date ? bi.start_timestamp.toISOString() : undefined,
       keywords: bi.keywords ?? [],
       chapters,
       captions,
       related,
       aiLabel: ai.ai ? { header: ai.header || 'Mit KI erstellt', body: ai.body ?? '' } : undefined,
     };
-  });
+  }, (d) => (d.isUpcoming || d.isLive ? 60_000 : 30 * 60_000));
 }
 
 // ---------- comments ----------

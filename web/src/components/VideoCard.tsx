@@ -41,6 +41,8 @@ function Thumb({ v, q = 'hq' }: { v: VideoItem; q?: 'mq' | 'hq' }) {
         <span className="badge live">
           <Icon name="live" size={14} /> LIVE
         </span>
+      ) : v.kind === 'premiere' ? (
+        <span className="badge">PREMIERE</span>
       ) : v.kind === 'upcoming' ? (
         <span className="badge">BALD</span>
       ) : v.durationS ? (

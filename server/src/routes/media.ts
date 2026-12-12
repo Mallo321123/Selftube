@@ -121,7 +121,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     const saved = await sql<{ special: string | null; id: string }[]>`
       SELECT p.special, p.id::text FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id
       WHERE p.user_id = ${user.id} AND i.video_id = ${id}`;
-    void rememberVideos([{ id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, kind: d.isLive ? 'live' : undefined }])
+    void rememberVideos([{ id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, kind: d.isPremiere ? 'premiere' : d.isUpcoming ? 'upcoming' : d.isLive ? 'live' : undefined }])
       .then(() => storeAi(id, !!d.aiLabel))
       .catch(() => {});
     return {

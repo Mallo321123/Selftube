@@ -107,9 +107,47 @@ export async function upsertRssVideos(videos: RssVideo[]): Promise<void> {
       title = EXCLUDED.title,
       published_at = EXCLUDED.published_at,
       view_count = COALESCE(EXCLUDED.view_count, videos.view_count),
-      kind = EXCLUDED.kind,
+      -- RSS doesn't know premieres and scheduled streams, checkScheduled() does
+      kind = CASE WHEN videos.kind IN ('premiere', 'upcoming') AND EXCLUDED.kind IN ('video', 'live') THEN videos.kind ELSE EXCLUDED.kind END,
       needs_meta = false,
       updated_at = now()`;
+}
+
+/** Kind of a video according to YouTube's player data. */
+export function scheduledKind(bi: { is_upcoming?: boolean; is_live?: boolean; is_live_content?: boolean }, current: VideoKind): VideoKind {
+  if (bi.is_upcoming || bi.is_live) return !bi.is_live_content ? 'premiere' : bi.is_upcoming ? 'upcoming' : 'live';
+  // over: a premiere is a normal video now, a stream a past stream
+  return current === 'premiere' ? 'video' : current === 'upcoming' ? 'live' : current;
+}
+
+/**
+ * RSS lists premieres and scheduled streams like normal videos (with 0 views).
+ * New videos without views are looked up once; scheduled ones again when they
+ * should have started, until they are over.
+ */
+export async function checkScheduled(limit = 10): Promise<void> {
+  const rows = await sql<{ id: string; kind: VideoKind }[]>`
+    SELECT id, kind FROM videos
+    WHERE (view_count = 0 AND live_checked_at IS NULL AND kind IN ('video', 'live') AND published_at > now() - interval '14 days')
+       OR (kind IN ('premiere', 'upcoming') AND (scheduled_at IS NULL OR scheduled_at < now())
+           AND (live_checked_at IS NULL OR live_checked_at < now() - interval '5 minutes'))
+    ORDER BY published_at DESC NULLS LAST LIMIT ${limit}`;
+  if (rows.length === 0) return;
+  const session = await yt();
+  await mapLimit(rows, 3, async (r) => {
+    try {
+      const bi: any = (await session.getBasicInfo(r.id, { client: 'MWEB' })).basic_info ?? {};
+      const kind = scheduledKind(bi, r.kind);
+      const at: Date | null = bi.is_upcoming && bi.start_timestamp instanceof Date ? bi.start_timestamp : null;
+      const keep = kind === 'premiere' || kind === 'upcoming';
+      await sql`
+        UPDATE videos SET kind = ${kind}, scheduled_at = ${at ? sql`${at}` : keep ? sql`scheduled_at` : sql`NULL`},
+          duration_s = COALESCE(duration_s, ${kind === 'video' && bi.duration ? bi.duration : null}), live_checked_at = now()
+        WHERE id = ${r.id}`;
+    } catch {
+      await sql`UPDATE videos SET live_checked_at = now() WHERE id = ${r.id}`;
+    }
+  });
 }
 
 /** Fills in missing durations from the uploads playlist (one InnerTube call). */
@@ -247,6 +285,7 @@ async function tick(log: (m: string) => void) {
       } catch {}
     });
 
+    await checkScheduled().catch(() => {});
     await queueRecentAiChecks();
   } catch (e: any) {
     log(`scheduler error: ${e?.message ?? e}`);

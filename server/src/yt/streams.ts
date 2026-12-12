@@ -423,8 +423,10 @@ async function resolveOnce(id: string, steps: LoadStep[]): Promise<{ result: Res
       weak ??= r;
       reasons.push(`${client}: nur ein Format ohne Qualitätsauswahl`);
     } catch (e: any) {
-      mark(client, false);
       const msg = String(e?.message ?? e).slice(0, 160);
+      // a premiere or stream that hasn't started: no client and no yt-dlp can help, and the clients aren't broken
+      if (/^LIVE_STREAM_OFFLINE/.test(msg)) throw new StreamError('Hat noch nicht begonnen', [`${client}: ${msg}`]);
+      mark(client, false);
       reasons.push(`${client}: ${msg}`);
       if (/decipher|player/i.test(msg)) resetYt();
       // Content errors are the same for every client – don't hammer YouTube.

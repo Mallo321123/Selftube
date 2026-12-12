@@ -1,4 +1,5 @@
-export type VideoKind = 'video' | 'short' | 'live' | 'upcoming';
+/** 'upcoming' = scheduled live stream, 'premiere' = scheduled or running premiere */
+export type VideoKind = 'video' | 'short' | 'live' | 'upcoming' | 'premiere';
 
 export interface VideoItem {
   type: 'video';
@@ -13,6 +14,8 @@ export interface VideoItem {
   publishedText?: string;
   publishedAt?: string;
   kind: VideoKind;
+  /** start of a premiere or scheduled stream */
+  scheduledAt?: string;
   thumbnail?: string;
   progress?: { pos: number; dur: number | null };
   /** 'label' = YouTube's "Mit KI erstellt" disclosure, 'title' = the title says so. */
@@ -43,7 +46,7 @@ export interface Settings {
     theater: boolean;
     audioLang: string;
   };
-  content: { showVideos: boolean; showShorts: boolean; showLive: boolean; hideWatched: boolean; hideAi: boolean; relatedFromHistory: boolean };
+  content: { showVideos: boolean; showShorts: boolean; showLive: boolean; showPremieres: boolean; hideWatched: boolean; hideAi: boolean; relatedFromHistory: boolean };
   sponsorblock: { enabled: boolean; showInBar: boolean; categories: Record<string, SbAction> };
   extras: { dearrowTitles: boolean; dearrowThumbs: boolean; ryd: boolean };
   ui: { theme: 'system' | 'dark' | 'light'; history: boolean };
@@ -68,6 +71,8 @@ export interface VideoDetails {
   durationS: number;
   isLive: boolean;
   isUpcoming: boolean;
+  isPremiere?: boolean;
+  scheduledAt?: string;
   keywords: string[];
   chapters: { title: string; start: number }[];
   captions: { lang: string; name: string; url: string; auto: boolean }[];

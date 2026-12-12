@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Comment, type VideoDetails, type VideoItem } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { compactNumber, formatDuration, thumb } from '../lib/format';
+import { compactNumber, countdown, formatDuration, startLabel, thumb } from '../lib/format';
 import { loadShaka, prefetchStreams } from '../lib/streams';
 import { Player } from '../components/Player';
 import { CompactVideo, videoHref } from '../components/VideoCard';
@@ -48,6 +48,28 @@ function SubscribeButton({ channelId, channelName, subscribed }: { channelId?: s
       {state && <Icon name="bell" size={20} />}
       {state ? 'Abonniert' : 'Abonnieren'}
     </button>
+  );
+}
+
+/** In place of the player until a premiere or stream begins. */
+function Upcoming({ d }: { d: VideoDetails }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const at = d.scheduledAt ? Date.parse(d.scheduledAt) : null;
+  const when = at ? startLabel(d.scheduledAt!) : null;
+  return (
+    <div className="player-shell p-upcoming">
+      <img src={thumb(d.id, 'maxres')} alt="" />
+      <div className="p-upcoming-box">
+        <div className="p-upcoming-kind">{d.isPremiere ? 'Premiere' : 'Livestream'}</div>
+        <div className="p-upcoming-count">{at && at > now ? `beginnt ${countdown(at - now)}` : at ? 'beginnt gleich …' : 'hat noch nicht begonnen'}</div>
+        {when && <div>{when[0].toUpperCase() + when.slice(1)}</div>}
+        <div className="p-upcoming-hint">Die Seite startet das Video von selbst.</div>
+      </div>
+    </div>
   );
 }
 
@@ -309,6 +331,13 @@ export function Watch() {
     enabled: /^[\w-]{11}$/.test(id),
     placeholderData: keepPreviousData,
     staleTime: 10 * 60_000,
+    // waiting for a premiere or stream: look again, more often shortly before the start
+    refetchInterval: (query) => {
+      const v = query.state.data;
+      if (!v?.isUpcoming) return false;
+      const left = v.scheduledAt ? Date.parse(v.scheduledAt) - Date.now() : 0;
+      return left > 10 * 60_000 ? 5 * 60_000 : 30_000;
+    },
   });
   // resolve the streams while the details are still loading
   useEffect(() => {
@@ -484,8 +513,9 @@ export function Watch() {
     </div>
   );
 
-  const player =
-    playerVideo && settings ? (
+  const player = d?.isUpcoming ? (
+    <Upcoming d={d} />
+  ) : playerVideo && settings ? (
       <Player
         video={playerVideo}
         settings={settings}

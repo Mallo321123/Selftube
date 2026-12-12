@@ -52,7 +52,7 @@ export function Home() {
   const [chip, setChip] = useState<'all' | 'video' | 'live'>('all');
   const home = useQuery({ queryKey: ['home'], queryFn: () => api<{ items: VideoItem[]; shorts: VideoItem[] }>('/api/home'), staleTime: 2 * 60_000 });
   const more = useFeed(chip === 'all' ? 'video' : chip);
-  const chips: [typeof chip, string][] = [['all', 'Alle'], ...(settings.content.showVideos ? [['video', 'Neue Videos'] as [typeof chip, string]] : []), ...(settings.content.showLive ? [['live', 'Live'] as [typeof chip, string]] : [])];
+  const chips: [typeof chip, string][] = [['all', 'Alle'], ...(settings.content.showVideos ? [['video', 'Neue Videos'] as [typeof chip, string]] : []), ...(settings.content.showLive || settings.content.showPremieres ? [['live', 'Live'] as [typeof chip, string]] : [])];
 
   const seen = new Set<string>();
   let items: VideoItem[] = [];
@@ -112,7 +112,7 @@ export function Home() {
 export function SubscriptionsFeed() {
   useDocumentTitle('Abos');
   const settings = useSettings();
-  const feed = useFeed(settings.content.showVideos || settings.content.showLive ? 'all' : 'short');
+  const feed = useFeed(settings.content.showVideos || settings.content.showLive || settings.content.showPremieres ? 'all' : 'short');
   const shorts = useQuery({
     queryKey: ['feed-shorts'],
     queryFn: () => api<{ items: VideoItem[] }>('/api/feed?kind=short&limit=14'),

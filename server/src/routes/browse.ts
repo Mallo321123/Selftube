@@ -128,7 +128,7 @@ export async function browseRoutes(app: FastifyInstance) {
     const { id, tab } = z.object({ id: z.string(), tab: z.enum(['videos', 'shorts', 'streams', 'playlists']) }).parse(req.params);
     const channelId = await resolveChannelId(id);
     const res = await getChannelTab(channelId, tab as ChannelTab);
-    return { ...res, items: await withProgress(user, res.items, { ai: true }) };
+    return { ...res, items: await withProgress(user, filterKinds(user.settings, res.items), { ai: true }) };
   });
 
   app.get('/api/yt-playlists/:id', async (req) => {

@@ -24,6 +24,7 @@ export const settingsSchema = z.object({
       showVideos: z.boolean().default(true),
       showShorts: z.boolean().default(true),
       showLive: z.boolean().default(true),
+      showPremieres: z.boolean().default(true),
       hideWatched: z.boolean().default(false),
       hideAi: z.boolean().default(false),
       relatedFromHistory: z.boolean().default(true),

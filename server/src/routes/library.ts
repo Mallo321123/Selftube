@@ -17,12 +17,12 @@ const videoMeta = z.object({
   channelId: z.string().max(40).optional(),
   channelName: z.string().max(200).optional(),
   durationS: z.number().nonnegative().optional(),
-  kind: z.enum(['video', 'short', 'live', 'upcoming']).optional(),
+  kind: z.enum(['video', 'short', 'live', 'upcoming', 'premiere']).optional(),
 });
 
 async function feedQuery(user: AuthUser, opts: { kinds: VideoKind[]; before?: string; limit: number; hideWatched: boolean; hideAi: boolean; channelId?: string }) {
   const rows = await sql<VideoRow[]>`
-    SELECT v.id, v.title, v.channel_id, COALESCE(c.name, v.channel_name) AS channel_name, v.published_at, v.duration_s, v.view_count, v.kind,
+    SELECT v.id, v.title, v.channel_id, COALESCE(c.name, v.channel_name) AS channel_name, v.published_at, v.duration_s, v.view_count, v.kind, v.scheduled_at,
            c.avatar_url, h.position_s, h.duration_s AS h_duration_s, v.ai
     FROM subscriptions s
     JOIN videos v ON v.channel_id = s.channel_id
@@ -63,7 +63,7 @@ export async function libraryRoutes(app: FastifyInstance) {
       .object({ before: z.string().datetime().optional(), kind: z.enum(['all', 'video', 'short', 'live']).default('all'), limit: z.coerce.number().min(1).max(100).default(48) })
       .parse(req.query);
     let kinds = allowedKinds(user.settings);
-    if (q.kind !== 'all') kinds = kinds.filter((k) => k === q.kind || (q.kind === 'live' && k === 'upcoming'));
+    if (q.kind !== 'all') kinds = kinds.filter((k) => k === q.kind || (q.kind === 'live' && (k === 'upcoming' || k === 'premiere')));
     const items = await feedQuery(user, { kinds, before: q.before, limit: q.limit, hideWatched: user.settings.content.hideWatched, hideAi: user.settings.content.hideAi });
     return { items: await applyDeArrow(user.settings, dropAi(user.settings.content.hideAi, items)), next: items.length === q.limit ? items[items.length - 1].publishedAt : null };
   });

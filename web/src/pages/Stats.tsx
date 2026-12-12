@@ -32,7 +32,7 @@ export function humanDuration(s: number): string {
   return `${(s / 86400).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Tage`;
 }
 
-const KIND_LABEL: Record<string, string> = { video: 'Videos', short: 'Shorts', live: 'Livestreams', upcoming: 'Premieren' };
+const KIND_LABEL: Record<string, string> = { video: 'Videos', short: 'Shorts', live: 'Livestreams', upcoming: 'Geplante Livestreams', premiere: 'Premieren' };
 const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const date = (iso: string) => new Date(iso).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
 

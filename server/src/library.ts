@@ -17,6 +17,7 @@ export interface VideoRow {
   position_s?: number | null;
   h_duration_s?: number | null;
   ai?: boolean | null;
+  scheduled_at?: Date | null;
 }
 
 function aiSource(label: boolean | null | undefined, title: string | null | undefined): VideoItem['ai'] {
@@ -35,6 +36,7 @@ export function rowToItem(r: VideoRow): VideoItem {
     views: r.view_count != null ? Number(r.view_count) : undefined,
     publishedAt: r.published_at ? new Date(r.published_at).toISOString() : undefined,
     kind: r.kind,
+    scheduledAt: r.scheduled_at ? new Date(r.scheduled_at).toISOString() : undefined,
     progress: r.position_s != null ? { pos: r.position_s, dur: r.h_duration_s ?? r.duration_s ?? null } : undefined,
     ai: aiSource(r.ai, r.title),
   };
@@ -125,6 +127,7 @@ export function allowedKinds(s: Settings): VideoKind[] {
   if (s.content.showVideos) k.push('video');
   if (s.content.showShorts) k.push('short');
   if (s.content.showLive) k.push('live', 'upcoming');
+  if (s.content.showPremieres) k.push('premiere');
   return k;
 }
 
