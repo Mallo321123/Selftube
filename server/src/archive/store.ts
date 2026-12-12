@@ -15,6 +15,7 @@ import { config } from '../config.js';
 import { getStreams, ytdlpBaseArgs } from '../yt/streams.js';
 import { isBotWall, rotateVpn, vpnEnabled, waitForRotation } from '../yt/vpn.js';
 import { cleanupMeta, completeMeta, saveMeta } from './meta.js';
+import { downloadSpherical, fileProjection } from './spherical.js';
 
 export const QUALITIES = ['2160', '1440', '1080', '720', '480', '360', '240', '144', 'audio'] as const;
 export type Quality = (typeof QUALITIES)[number];
@@ -300,6 +301,8 @@ export async function canRead(userId: number, fileId: number): Promise<ArchiveFi
 /** Running jobs; `stop` holds the reason when we ended one ourselves. */
 interface Slot {
   proc?: ReturnType<typeof spawn>;
+  /** own downloads (360° videos) */
+  abort?: AbortController;
   stop?: 'cancelled' | 'stalled' | 'space';
 }
 const running = new Map<number, Slot>();
@@ -330,6 +333,7 @@ function stopJob(id: number, reason: NonNullable<Slot['stop']>) {
   const slot = running.get(id);
   if (!slot || slot.stop) return;
   slot.stop = reason;
+  slot.abort?.abort();
   const p = slot.proc;
   p?.kill('SIGTERM');
   if (p) setTimeout(() => p.exitCode === null && p.signalCode === null && p.kill('SIGKILL'), 10_000).unref();
@@ -422,12 +426,42 @@ async function runJob(job: { id: number; videoId: string; quality: Quality; atte
       '--',
       `https://www.youtube.com/watch?v=${job.videoId}`,
     ];
+    // 360°: yt-dlp would mostly get YouTube's flat front view, so the player's sources are used
+    const sphere = job.quality === 'audio' ? null : await getStreams(job.videoId).then((s) => (s.spherical && !s.isLive ? s : null)).catch(() => null);
     const parts = job.quality === 'audio' ? 1 : 2;
     let part = -1;
     let lastFormat = '';
     let lastWrite = 0;
     let stderr = '';
-    await new Promise<void>((resolve, reject) => {
+    if (sphere) {
+      const ac = new AbortController();
+      slot.abort = ac;
+      let lastProgress = Date.now();
+      const watch = setInterval(async () => {
+        if (Date.now() - lastProgress > STALL_MS) return stopJob(job.id, 'stalled');
+        const free = await freeBytes();
+        if (free != null && free < minFree() / 2) stopJob(job.id, 'space');
+      }, 10_000);
+      try {
+        await downloadSpherical(sphere, {
+          id: job.videoId,
+          maxHeight: Number(job.quality),
+          dir: tmp,
+          signal: ac.signal,
+          onProgress: (p) => {
+            lastProgress = Date.now();
+            if (Date.now() - lastWrite > 1500) {
+              lastWrite = Date.now();
+              void sql`UPDATE archive_files SET progress = ${Math.min(0.99, p)} WHERE id = ${job.id}`.catch(() => {});
+            }
+          },
+        });
+      } catch (e) {
+        throw slot.stop ? new Error('abgebrochen') : e;
+      } finally {
+        clearInterval(watch);
+      }
+    } else await new Promise<void>((resolve, reject) => {
       const p = spawn(config.ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
       slot.proc = p;
       let lastOutput = Date.now();
@@ -477,9 +511,10 @@ async function runJob(job: { id: number; videoId: string; quality: Quality; atte
     await rename(path.join(tmp, name), filePath(final));
     const size = (await stat(filePath(final))).size;
     const height = job.quality === 'audio' ? null : await probeHeight(filePath(final));
+    const projection = job.quality !== 'audio' && ext === 'mp4' ? await fileProjection(filePath(final)) : null;
     await sql`
       UPDATE archive_files SET status = 'done', progress = 1, file_name = ${final}, size_bytes = ${size},
-        mime = ${MIME[ext] ?? 'application/octet-stream'}, height = ${height}, error = NULL, attempts = 0, retry_at = NULL, finished_at = now()
+        mime = ${MIME[ext] ?? 'application/octet-stream'}, height = ${height}, projection = ${projection}, error = NULL, attempts = 0, retry_at = NULL, finished_at = now()
       WHERE id = ${job.id}`;
     await sql`UPDATE archive_downloads SET expires_at = now() + make_interval(hours => ${config.archive.downloadKeepHours}) WHERE file_id = ${job.id}`;
     log(`archive: ${job.videoId} (${job.quality}) done, ${(size / MB).toFixed(1)} MB`);

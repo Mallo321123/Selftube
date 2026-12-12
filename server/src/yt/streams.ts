@@ -32,6 +32,8 @@ export interface StreamFormat {
   indexRange?: Range;
   hasVideo: boolean;
   hasAudio: boolean;
+  /** 360°/VR180 picture (panorama or mesh); other clients deliver a flat front view of the same video */
+  spherical?: boolean;
 }
 
 export interface ResolvedStreams {
@@ -281,6 +283,7 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
         indexRange: f.index_range ? { start: Number(f.index_range.start), end: Number(f.index_range.end) } : undefined,
         hasVideo: !!f.has_video,
         hasAudio: !!f.has_audio,
+        spherical: f.projection_type === 'MESH' || f.projection_type === 'EQUIRECTANGULAR' || undefined,
       };
     } catch {
       return null;
@@ -307,7 +310,6 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
     progressive,
     hlsUrl: sd.hls_manifest_url ?? undefined,
     expiresAt: expiryOf(testVideo.url),
-    spherical: adaptiveRaw.some((f) => f.projection_type === 'MESH' || f.projection_type === 'EQUIRECTANGULAR'),
   };
 }
 
@@ -385,6 +387,8 @@ async function viaYtdlp(id: string): Promise<ResolvedStreams> {
             indexRange: r.index,
             hasVideo,
             hasAudio: !hasVideo,
+            // yt-dlp mixes clients: some formats are the panorama, some the flat view
+            spherical: hasVideo && /\b(mesh|equirectangular)\b/i.test(f.format_note ?? '') ? true : undefined,
           } as StreamFormat;
         }),
       );
@@ -447,11 +451,17 @@ async function resolveOnce(id: string, steps: LoadStep[]): Promise<{ result: Res
   throw new StreamError('Video konnte nicht geladen werden', reasons);
 }
 
+/** 360° video: only the panorama formats, the flat ones can't be mixed with them. */
+export function onlySpherical(r: ResolvedStreams): ResolvedStreams {
+  if (!r.adaptive.some((f) => f.spherical)) return r;
+  return { ...r, spherical: true, adaptive: r.adaptive.filter((f) => !f.hasVideo || f.spherical) };
+}
+
 async function resolve(id: string): Promise<ResolvedStreams> {
   const steps: LoadStep[] = [];
   const t0 = Date.now();
   try {
-    return await resolveSteps(id, steps);
+    return onlySpherical(await resolveSteps(id, steps));
   } finally {
     recordLoad('streams', Date.now() - t0, steps);
   }

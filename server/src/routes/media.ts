@@ -142,8 +142,8 @@ export async function mediaRoutes(app: FastifyInstance) {
     const id = VIDEO_ID.parse((req.params as any).id);
     const refresh = (req.query as any)?.refresh === '1';
     // Archived on the server: play the local file, YouTube is not contacted at all.
-    const rows = await sql<{ id: number; height: number | null; mime: string; quality: string; file_name: string }[]>`
-      SELECT f.id::int, f.height, f.mime, f.quality, f.file_name FROM archive_items i JOIN archive_files f ON f.id = i.file_id
+    const rows = await sql<{ id: number; height: number | null; mime: string; quality: string; file_name: string; spherical: boolean }[]>`
+      SELECT f.id::int, f.height, f.mime, f.quality, f.file_name, f.projection IS NOT NULL AS spherical FROM archive_items i JOIN archive_files f ON f.id = i.file_id
       WHERE i.user_id = ${user.id} AND f.video_id = ${id} AND f.status = 'done'
       ORDER BY f.height DESC NULLS LAST`;
     const files: (typeof rows)[number][] = [];
@@ -157,6 +157,7 @@ export async function mediaRoutes(app: FastifyInstance) {
       return {
         source: `Archiv (${a.height ?? a.quality}p)`,
         archived: true,
+        spherical: a.spherical,
         isLive: false,
         durationS: 0,
         dash: null,
@@ -208,10 +209,15 @@ export async function mediaRoutes(app: FastifyInstance) {
 
   // 360° videos: mesh that the player projects the picture onto
   app.get('/api/videos/:id/projection', async (req, reply) => {
-    requireUser(req);
+    const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
     try {
-      const mesh = await getProjection(id);
+      // the archived file first: it also works when YouTube doesn't
+      const [a] = await sql<{ projection: Buffer }[]>`
+        SELECT f.projection FROM archive_items i JOIN archive_files f ON f.id = i.file_id
+        WHERE i.user_id = ${user.id} AND f.video_id = ${id} AND f.status = 'done' AND f.projection IS NOT NULL
+        ORDER BY f.height DESC NULLS LAST LIMIT 1`;
+      const mesh = a?.projection ?? (await getProjection(id));
       if (!mesh) return reply.code(404).send({ error: 'Kein 360°-Video' });
       return reply.header('content-type', 'application/octet-stream').header('cache-control', 'private, max-age=3600').send(mesh);
     } catch (e) {
