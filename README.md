@@ -18,13 +18,14 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 - **Empfehlungen:** Grundlage sind Videos, die du wirklich angesehen oder mit „Mag ich“ markiert hast. Nach wenigen Sekunden abgebrochene Videos zählen nicht, und ihre Kanäle rutschen nach hinten. Über das ⋮-Menü blendet *Nicht interessiert* ein einzelnes Video aus. Alles wird auf deinem Server berechnet.
 - **Kanäle blockieren:** Über das ⋮-Menü eines Videos oder auf der Kanalseite („Kanal nicht empfehlen“). Videos blockierter Kanäle tauchen nicht mehr auf Startseite, Abo-Feed, Shorts, Suche und ähnlichen Videos auf. Die Kanalseite selbst bleibt erreichbar, die Liste steht unter *Einstellungen → Inhalte*.
 - **KI-Kennzeichnung:** Videos mit YouTubes Label „Mit KI erstellt“ bekommen einen KI-Chip, auf der Videoseite steht YouTubes Hinweistext. Optional blendet Selftube KI-Inhalte überall aus (Feeds, Suche, Kanäle, ähnliche Videos). Weil YouTube das Label nur auf der Videoseite liefert, prüft ein Hintergrundjob neue Videos einzeln (eine Anfrage alle 1,5 s, nur wenn jemand den Filter nutzt). Zusätzlich zählen eindeutige Titel-Hinweise wie `#aiart` oder „KI-generiert“.
-- **Live-Chat:** steht bei laufenden Streams neben dem Video (auf dem Handy darunter), bei aufgezeichneten läuft er über *Chat* passend zur Abspielposition mit. Den Chat holt der Server, pro Stream nur einmal für alle Zuschauer. Mitlesen geht ohne Google-Konto, schreiben kann Selftube nicht.
+- **Live-Chat:** steht bei laufenden Streams neben dem Video (auf dem Handy darunter), bei aufgezeichneten läuft er über *Chat* passend zur Abspielposition mit. Den Chat holt der Server, pro Stream nur einmal für alle Zuschauer. Mitlesen geht ohne Google-Konto, zum Schreiben braucht es ein verknüpftes.
 - **Vorschaubilder beim Spulen:** Über der Zeitleiste erscheint das Bild der jeweiligen Stelle, auch beim Ziehen mit dem Finger. Bei laufenden Streams und ohne Verbindung zu YouTube gibt es keine.
 - **Premieren und geplante Livestreams:** werden im Abo-Feed mit Startzeit angezeigt, die Videoseite zählt bis zum Start herunter und startet dann von selbst. Livestreams und Premieren lassen sich getrennt ausblenden.
 - **360°- und VR180-Videos:** umsehen durch Ziehen oder mit W/A/S/D, zoomen mit +/−, mit zwei Fingern oder im Vollbild mit dem Mausrad. Archiv und Downloads speichern das ganze Panorama samt Projektionsangaben, die Dateien laufen auch in anderen 360°-fähigen Playern.
 - **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
-- **Optionales Google-Konto pro Benutzer:** nur zum Liken und Kommentieren über die offizielle YouTube Data API.
+- **Optionales Google-Konto pro Benutzer:** nur zum Liken, Kommentieren und Schreiben im Live-Chat über die offizielle YouTube Data API.
 - **Meine Kommentare:** alle über Selftube geschriebenen und per Takeout importierten Kommentare mit ihren Antworten. Neue Antworten werden stündlich gesucht (bei Themen, in denen 30 Tage nichts passiert ist, täglich) und oben in der Leiste angezeigt.
+- **MCP-Server:** KI-Assistenten wie Claude können suchen, Transkripte lesen, Abos, Verlauf und Playlists abfragen und auf Wunsch ändern, siehe [unten](#ki-assistenten-mcp).
 - **PWA:** lässt sich auf Handy und Desktop wie eine App installieren.
 
 ## Schnellstart (Docker)
@@ -179,7 +180,7 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 | `DEARROW_THUMB_API` | `https://dearrow-thumb.ajay.app` | DeArrow-Thumbnail-Server |
 | `POT_PROVIDER_URL` | – | PO-Token-Provider, z. B. `http://pot-provider:4416` |
 | `RYD_API` | `https://returnyoutubedislikeapi.com` | Return-YouTube-Dislike-API |
-| `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes und Kommentare |
+| `GOOGLE_CLIENT_ID` / `_SECRET` | – | Optional, für Likes, Kommentare und Live-Chat |
 | `ARCHIVE_DIR` | `/data/archive` (Docker) | Ablage für Archiv und Downloads |
 | `ARCHIVE_DEFAULT_QUOTA_GB` | `10` | Startwert des Standard-Kontingents (danach in der Verwaltung änderbar) |
 | `ARCHIVE_CONCURRENCY` | `1` | Gleichzeitige yt-dlp-Downloads |
@@ -202,6 +203,19 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 4. Jeder Benutzer verknüpft sein Konto selbst unter *Einstellungen → Konto*.
 
 Likes landen immer in der lokalen Playlist „Mag ich“. Mit verknüpftem Konto werden sie zusätzlich auf YouTube gesetzt. Kontingent: 10.000 Einheiten pro Tag und Projekt (ein Like = 50, ein Kommentar = 50).
+
+## KI-Assistenten (MCP)
+
+Selftube ist zugleich ein [MCP-Server](https://modelcontextprotocol.io/) unter `/mcp` (Streamable HTTP). Jeder Benutzer legt unter *Einstellungen → Konto → KI-Assistenten* eigene Zugriffe an, wahlweise nur zum Lesen. Für Claude Code:
+
+```bash
+claude mcp add --transport http --scope user selftube https://tube.example.org/mcp --header "Authorization: Bearer <Token>"
+```
+
+- **Lesen:** Suche, Videodetails, Transkripte, Kommentare, Kanäle, Abo-Feed, Abos, Verlauf, Statistik, Playlists.
+- **Ändern** (nur mit dieser Berechtigung): Playlists anlegen, Videos hinzufügen und entfernen, Kanäle abonnieren und abbestellen. Auf YouTube selbst wird nichts geschrieben.
+- Die Anmeldung läuft über das Token im `Authorization`-Header. Clients, die zwingend OAuth verlangen, werden nicht unterstützt.
+- Was ein Assistent abruft, sieht auch dessen Anbieter. Steht vor Selftube ein Proxy mit eigener Anmeldung (z. B. Authentik), muss `/mcp` davon ausgenommen sein.
 
 ## Takeout-Import
 

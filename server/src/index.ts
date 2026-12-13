@@ -16,6 +16,7 @@ import { libraryRoutes } from './routes/library.js';
 import { importRoutes } from './routes/imports.js';
 import { commentRoutes } from './routes/comments.js';
 import { startReplyChecks } from './comments.js';
+import { mcpRoutes } from './routes/mcp.js';
 import { googleRoutes } from './routes/google.js';
 import { startScheduler } from './yt/feeds.js';
 import { RateLimiter } from './security/limiter.js';
@@ -104,6 +105,7 @@ await app.register(archiveRoutes);
 await app.register(importRoutes);
 await app.register(googleRoutes);
 await app.register(commentRoutes);
+await app.register(mcpRoutes);
 
 app.get('/api/healthz', async () => {
   await sql`SELECT 1`;

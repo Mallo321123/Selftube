@@ -343,6 +343,92 @@ function SessionsBox() {
   );
 }
 
+interface TokenRow { id: number; name: string; canWrite: boolean; createdAt: string; lastUsedAt: string | null }
+
+/** Access for AI assistants through the Model Context Protocol. */
+function McpBox() {
+  const toast = useToast();
+  const tokens = useQuery({ queryKey: ['tokens'], queryFn: () => api<TokenRow[]>('/api/tokens') });
+  const [name, setName] = useState('');
+  const [canWrite, setCanWrite] = useState(false);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const url = `${location.origin}/mcp`;
+  const command = `claude mcp add --transport http --scope user selftube ${url} --header "Authorization: Bearer ${fresh}"`;
+  const copy = (t: string) => void navigator.clipboard?.writeText(t).then(() => toast('Kopiert'));
+  return (
+    <div className="card-box">
+      <h3 style={{ marginTop: 0 }}>KI-Assistenten (MCP)</h3>
+      <p className="muted">
+        Assistenten wie Claude können über <code>{url}</code> in deinem Namen suchen, Transkripte lesen und Abos, Verlauf und Playlists abfragen. Was sie abrufen,
+        landet beim Anbieter des Assistenten. Kommentare oder Chat-Nachrichten schreiben können sie nicht.
+      </p>
+      {!!tokens.data?.length && (
+        <table className="tbl">
+          <tbody>
+            {tokens.data.map((t) => (
+              <tr key={t.id}>
+                <td>
+                  {t.name}
+                  <span className="muted"> · {t.canWrite ? 'lesen und ändern' : 'nur lesen'}</span>
+                </td>
+                <td className="muted">{t.lastUsedAt ? `zuletzt benutzt ${new Date(t.lastUsedAt).toLocaleString('de-DE')}` : 'noch nicht benutzt'}</td>
+                <td style={{ textAlign: 'right' }}>
+                  <button
+                    className="pill sm"
+                    onClick={async () => {
+                      await api(`/api/tokens/${t.id}`, { method: 'DELETE' });
+                      setFresh(null);
+                      void tokens.refetch();
+                      toast('Zugriff gelöscht');
+                    }}
+                  >
+                    Löschen
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {fresh && (
+        <div className="token-new">
+          <p>
+            <b>Das Token wird nur jetzt angezeigt.</b> Für Claude Code diesen Befehl im Terminal ausführen:
+          </p>
+          <code>{command}</code>
+          <button className="pill sm" onClick={() => copy(command)}>
+            Befehl kopieren
+          </button>{' '}
+          <button className="pill sm" onClick={() => copy(fresh)}>
+            Nur Token kopieren
+          </button>
+        </div>
+      )}
+      <form
+        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 16 }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            setFresh((await api<{ token: string }>('/api/tokens', { method: 'POST', body: { name, canWrite } })).token);
+            setName('');
+            void tokens.refetch();
+          } catch (err: any) {
+            toast(err.message);
+          }
+        }}
+      >
+        <input className="input" style={{ maxWidth: 220 }} placeholder="Name, z. B. Claude Code" aria-label="Name des Zugriffs" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input type="checkbox" checked={canWrite} onChange={(e) => setCanWrite(e.target.checked)} /> darf Playlists und Abos ändern
+        </label>
+        <button className="pill primary" disabled={!name.trim()}>
+          Zugriff anlegen
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function AccountSettings() {
   const { user, status } = useAuth();
   const toast = useToast();
@@ -364,7 +450,7 @@ function AccountSettings() {
           <Icon name="google" /> Google-Konto (optional)
         </h3>
         <p className="muted">
-          Nur nötig, um auf YouTube zu liken oder zu kommentieren. Schauen, Abos, Suche und Verlauf laufen weiterhin anonym über deinen Server. Mit verknüpftem Konto
+          Nur nötig, um auf YouTube zu liken, zu kommentieren oder im Live-Chat zu schreiben. Schauen, Abos, Suche und Verlauf laufen weiterhin anonym über deinen Server. Mit verknüpftem Konto
           sieht Google <i>diese</i> Aktionen deinem Konto zugeordnet.
         </p>
         {!status?.googleEnabled || !google.data?.enabled ? (
@@ -436,6 +522,7 @@ function AccountSettings() {
         </form>
       </div>
       <SessionsBox />
+      <McpBox />
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { hash, verify } from '@node-rs/argon2';
 import { z } from 'zod';
@@ -79,8 +80,25 @@ function tooMany(reply: FastifyReply, retryAfterS: number) {
     .send({ error: `Zu viele Versuche – bitte in ${retryAfterS >= 120 ? `${Math.ceil(retryAfterS / 60)} Minuten` : `${retryAfterS} Sekunden`} erneut probieren` });
 }
 
+export const normalizeUser = (row: { id: string; username: string; is_admin: boolean; settings: any }): AuthUser => ({
+  id: Number(row.id),
+  username: row.username,
+  isAdmin: row.is_admin,
+  settings: normalizeSettings(row.settings),
+});
+
+const acting = new AsyncLocalStorage<AuthUser>();
+/** Runs `fn`; requests it makes through app.inject() belong to this user. Nothing sent from outside can trigger this. */
+// awaited inside: app.inject() only starts once somebody waits for it
+export const actAs = <T>(user: AuthUser, fn: () => PromiseLike<T>): Promise<T> => acting.run(user, async () => await fn());
+
 /** Attaches request.user when a valid session cookie is present. */
 export async function loadUser(req: FastifyRequest): Promise<void> {
+  const internal = acting.getStore();
+  if (internal) {
+    req.user = internal;
+    return;
+  }
   const t = req.cookies?.[COOKIE];
   if (!t) return;
   const [row] = await sql<{ id: string; username: string; is_admin: boolean; settings: any; last_seen: Date }[]>`
@@ -88,7 +106,7 @@ export async function loadUser(req: FastifyRequest): Promise<void> {
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ${sha256(t)} AND s.expires_at > now()`;
   if (!row) return;
-  req.user = { id: Number(row.id), username: row.username, isAdmin: row.is_admin, settings: normalizeSettings(row.settings) };
+  req.user = normalizeUser(row);
   if (Date.now() - new Date(row.last_seen).getTime() > 3600_000) {
     void sql`UPDATE sessions SET last_seen = now() WHERE token_hash = ${sha256(t)}`.catch(() => {});
   }
