@@ -1429,6 +1429,26 @@ textarea.input {
   pointer-events: none;
   text-align: center;
 }
+.p-hover.with-preview {
+  padding: 2px 2px 4px;
+  border-radius: 8px;
+}
+.p-hover.with-preview > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.p-preview {
+  position: relative;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: #000;
+}
+.p-preview img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
 .p-row {
   display: flex;
   align-items: center;
@@ -2413,4 +2433,90 @@ button.link { background: none; border: 0; color: inherit; text-decoration: unde
   .comment.reply .comment.reply {
     margin-left: -24px;
   }
+}
+
+/* ---------- live chat ---------- */
+.chat {
+  position: relative;
+  flex-shrink: 0;
+}
+.chat .transcript-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--divider);
+}
+.chat-list {
+  height: min(560px, 65vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-list > p {
+  padding: 0 8px;
+}
+.chat-msg {
+  display: flex;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.chat-msg.card {
+  margin: 4px 0;
+  padding: 8px;
+  background: var(--chip);
+}
+.chat-msg .card-avatar,
+.chat-msg > img {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.chat-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-time {
+  margin-right: 8px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.chat-author {
+  margin-right: 8px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+.chat-author.owner {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #ffd600;
+  color: #0f0f0f;
+}
+.chat-author.mod { color: #5e84f1; }
+.chat-author.member { color: #2ba640; }
+.chat-msg[style] .chat-author,
+.chat-msg[style] .chat-time { color: inherit; }
+.chat-amount { margin-right: 8px; }
+.chat-note {
+  display: block;
+  font-weight: 500;
+}
+.chat-emoji {
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  vertical-align: middle;
+}
+.chat-down {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--link);
+  color: #0f0f0f;
+}
+@media (max-width: 1016px) {
+  .watch-primary .chat { margin-top: 12px; }
+  .chat-list { height: min(420px, 50vh); }
 }

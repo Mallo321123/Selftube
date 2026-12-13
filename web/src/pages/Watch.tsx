@@ -10,6 +10,7 @@ import { CompactVideo, videoHref } from '../components/VideoCard';
 import { SaveDialog } from '../components/SaveDialog';
 import { CommentBox } from '../components/CommentBox';
 import { RichText, seekTo } from '../components/RichText';
+import { LiveChat } from '../components/LiveChat';
 import { Transcript } from '../components/Transcript';
 import { ArchiveActions } from '../components/ArchiveActions';
 import { Icon } from '../components/Icon';
@@ -219,6 +220,7 @@ function Comments({ videoId }: { videoId: string }) {
         </p>
       )}
       {q.error && <div className="muted">Kommentare konnten nicht geladen werden.</div>}
+      {q.data && !items.length && <div className="muted">Keine Kommentare verfügbar.</div>}
       {items.map((c) => (
         <CommentItem key={c.id} c={c} videoId={videoId} googleConnected={canComment} />
       ))}
@@ -327,6 +329,14 @@ export function Watch() {
   useDocumentTitle(d?.title);
   const [saveOpen, setSaveOpen] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
+  // open beside a running stream, otherwise as the user left it
+  const [chatPref, setChatPref] = useState(() => localStorage.getItem('st-chat'));
+  const chatOpen = !!d?.chat && (chatPref ? chatPref === '1' : d.chat === 'live');
+  const toggleChat = () => {
+    const v = chatOpen ? '0' : '1';
+    localStorage.setItem('st-chat', v);
+    setChatPref(v);
+  };
   const wide = useMediaQuery('(min-width: 1017px)');
   const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
   const [liked, setLiked] = useState(false);
@@ -395,14 +405,17 @@ export function Watch() {
   };
 
   const playerVideo = d
-    ? { id: d.id, title: d.title, channelName: d.channelName, channelId: d.channelId, durationS: d.durationS, isLive: d.isLive, chapters: d.chapters, captions: d.captions }
+    ? { id: d.id, title: d.title, channelName: d.channelName, channelId: d.channelId, durationS: d.durationS, isLive: d.isLive, chapters: d.chapters, captions: d.captions, storyboard: d.storyboard }
     : null;
 
   // beside the player, or below it on narrow screens
   const transcript = transcriptOpen && d && <Transcript key={d.id} d={d} preferred={settings?.player.captionLang ?? 'de'} onSeek={(t) => seekTo(t, !wide)} onClose={() => setTranscriptOpen(false)} />;
 
+  const chat = chatOpen && d?.chat && <LiveChat key={d.id} videoId={d.id} kind={d.chat} onClose={toggleChat} />;
+
   const secondary = (
     <div className="watch-secondary">
+      {wide && chat}
       {wide && transcript}
       {pl.data && <PlaylistPanel pl={pl.data} current={id} />}
       {q.isLoading && <Spinner />}
@@ -460,6 +473,11 @@ export function Watch() {
               <Icon name="cc" /> Transkript
             </button>
           )}
+          {d.chat && (
+            <button className={`pill ${chatOpen ? 'on' : ''}`} aria-pressed={chatOpen} onClick={toggleChat}>
+              <Icon name="comment" /> {d.chat === 'live' ? 'Live-Chat' : 'Chat'}
+            </button>
+          )}
           <ArchiveActions video={{ id: d.id, title: d.title, channelId: d.channelId, channelName: d.channelName, durationS: d.durationS, isLive: d.isLive }} />
           {shareAnchor && (
             <Menu anchor={shareAnchor} onClose={() => setShareAnchor(null)}>
@@ -484,6 +502,7 @@ export function Watch() {
           )}
         </div>
       </div>
+      {!wide && chat}
       {!wide && transcript}
       <Description d={d} />
       <Comments videoId={d.id} />

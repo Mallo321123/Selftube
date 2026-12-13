@@ -81,7 +81,8 @@ app.addHook('onSend', async (req, reply, payload) => {
   return payload;
 });
 
-const YT_API = /^\/api\/(search|videos\/|channels\/|yt-playlists\/|more|comments\/)/;
+// Polling a running chat is served from a shared room and doesn't count.
+const YT_API = /^\/api\/(search|videos\/(?![\w-]+\/chat\?after=)|channels\/|yt-playlists\/|more|comments\/)/;
 const apiLimiter = new RateLimiter(config.apiRateLimit, config.apiRateLimit / 60);
 setInterval(() => apiLimiter.cleanup(), 3600_000).unref();
 

@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { TtlCache } from '../util/cache.js';
 import { yt } from './client.js';
 import { aiFromVideoInfo } from './ai.js';
+import { rememberChat } from './livechat.js';
+import { storyboardOf, type Storyboard } from './storyboard.js';
 import { normalizeList, proxImg, txt, type FeedItem, type VideoItem } from './normalize.js';
 
 export interface Chapter { title: string; start: number }
@@ -31,6 +33,10 @@ export interface VideoDetails {
   chapters: Chapter[];
   captions: CaptionTrack[];
   related: FeedItem[];
+  /** preview pictures for the seek bar */
+  storyboard?: Storyboard;
+  /** chat of a running or recorded stream */
+  chat?: 'live' | 'replay';
   /** YouTube's "Made with AI" disclosure, if the creator set it. */
   aiLabel?: { header: string; body: string };
 }
@@ -124,6 +130,8 @@ export function getVideoDetails(id: string): Promise<VideoDetails> {
       chapters,
       captions,
       related,
+      storyboard: storyboardOf(info, bi.duration ?? 0),
+      chat: rememberChat(id, info),
       aiLabel: ai.ai ? { header: ai.header || 'Mit KI erstellt', body: ai.body ?? '' } : undefined,
     };
   }, (d) => (d.isUpcoming || d.isLive ? 60_000 : 30 * 60_000));
@@ -193,7 +201,11 @@ export async function getComments(id: string, sort: 'TOP_COMMENTS' | 'NEWEST_FIR
     if (!prev) throw Object.assign(new Error('Fortsetzung abgelaufen'), { statusCode: 410 });
     page = await prev.getContinuation();
   } else {
-    page = await (await yt()).getComments(id, sort);
+    page = await (await yt()).getComments(id, sort).catch((e: any) => {
+      // running streams and videos with comments turned off
+      if (/did not have any content/.test(String(e?.message))) return { contents: [] };
+      throw e;
+    });
   }
   const items = (page.contents ?? []).map(commentDto).filter(Boolean) as CommentDTO[];
   const countText = txt(page.header?.comments_count) ?? txt(page.header?.count);

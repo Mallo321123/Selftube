@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, ApiError, type Segment, type Settings, type Streams } from '../lib/api';
+import { api, ApiError, type Segment, type Settings, type Storyboard, type Streams } from '../lib/api';
 import { formatDuration, thumb } from '../lib/format';
+import { frameAt } from '../lib/storyboard';
 import { getStreams, loadShaka, preferredAudio } from '../lib/streams';
 import { maxSphereWidth, SphereView } from './SphereView';
 import { Icon } from './Icon';
@@ -42,6 +43,22 @@ export interface PlayerVideo {
   isLive: boolean;
   chapters: { title: string; start: number }[];
   captions: { lang: string; name: string; url: string; auto: boolean }[];
+  storyboard?: Storyboard;
+}
+
+/** The picture at a position, above the seek bar. Nothing is shown if it can't be loaded. */
+function SeekPreview({ sb, t }: { sb: Storyboard; t: number }) {
+  const f = frameAt(sb, t);
+  const [failed, setFailed] = useState<string | null>(null);
+  // fetch the neighbouring sheet too, so dragging on doesn't flicker
+  const ahead = frameAt(sb, t + (sb.cols * sb.rows * sb.interval) / 2).url;
+  useEffect(() => void (new Image().src = ahead), [ahead]);
+  if (failed === f.url) return null;
+  return (
+    <div className="p-preview" style={{ width: sb.w, height: sb.h }}>
+      <img src={f.url} alt="" draggable={false} style={{ transform: `translate(${-f.x}px, ${-f.y}px)` }} onError={() => setFailed(f.url)} />
+    </div>
+  );
 }
 
 interface Props {
@@ -218,8 +235,9 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         playerRef.current = p;
         p.addEventListener('error', (ev: any) => {
           const err = ev.detail;
-          // 1001 = BAD_HTTP_STATUS (expired/blocked URL), 1002 = HTTP_ERROR
-          if (!retried.current && (err?.code === 1001 || err?.code === 1002 || err?.code === 1003)) {
+          // 1001 = BAD_HTTP_STATUS (expired/blocked URL), 1002 = HTTP_ERROR, 1003 = TIMEOUT,
+          // 3018 = TRANSMUXING_FAILED (a broken segment, happens now and then with live streams)
+          if (!retried.current && [1001, 1002, 1003, 3018].includes(err?.code)) {
             retried.current = true;
             void load(true, videoRef.current?.currentTime);
             return;
@@ -576,26 +594,34 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
     return video.chapters.map((c, i) => ({ start: c.start, end: video.chapters[i + 1]?.start ?? dur }));
   }, [video.chapters, dur]);
 
+  const showHover = (clientX: number) => {
+    const r = barRef.current!.getBoundingClientRect();
+    const half = Math.max(40, (video.storyboard?.w ?? 0) / 2 + 2);
+    setHover({ x: Math.max(half, Math.min(r.width - half, clientX - r.left)), t: timeAt(clientX) });
+  };
   const onBarDown = (e: React.PointerEvent) => {
     if (!dur || isLive) return;
     e.preventDefault();
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
     setDragging(true);
     const t = timeAt(e.clientX);
+    showHover(e.clientX);
     setTime(t);
     videoRef.current!.currentTime = t;
   };
   const onBarMove = (e: React.PointerEvent) => {
     if (!dur) return;
     const t = timeAt(e.clientX);
-    const r = barRef.current!.getBoundingClientRect();
-    setHover({ x: Math.max(40, Math.min(r.width - 40, e.clientX - r.left)), t });
+    showHover(e.clientX);
     if (dragging) {
       setTime(t);
       videoRef.current!.currentTime = t;
     }
   };
-  const onBarUp = () => setDragging(false);
+  const onBarUp = (e: React.PointerEvent) => {
+    setDragging(false);
+    if (e.pointerType !== 'mouse') setHover(null); // a finger doesn't hover
+  };
 
   const curChapter = chapterAt(time);
   const highlight = segments.find((s) => s.category === 'poi_highlight');
@@ -720,6 +746,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
             onPointerDown={onBarDown}
             onPointerMove={onBarMove}
             onPointerUp={onBarUp}
+            onPointerCancel={onBarUp}
             onPointerLeave={() => !dragging && setHover(null)}
           >
             <div className="p-track">
@@ -751,7 +778,8 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
               <div className="p-scrubber" style={{ left: `${dur ? (time / dur) * 100 : 0}%` }} />
             </div>
             {hover && (
-              <div className="p-hover" style={{ left: hover.x }}>
+              <div className={`p-hover ${video.storyboard ? 'with-preview' : ''}`} style={{ left: hover.x, width: video.storyboard && video.storyboard.w + 4 }}>
+                {video.storyboard && <SeekPreview sb={video.storyboard} t={hover.t} />}
                 {chapterAt(hover.t) && <div>{chapterAt(hover.t)!.title}</div>}
                 {(() => {
                   const s = segments.find((x) => hover.t >= x.start && hover.t <= x.end && x.category !== 'poi_highlight');

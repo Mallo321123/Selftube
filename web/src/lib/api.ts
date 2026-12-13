@@ -55,6 +55,9 @@ export interface Settings {
 export interface User { id: number; username: string; isAdmin: boolean; settings: Settings }
 export interface AuthStatus { user: User | null; setupRequired: boolean; registration: 'open' | 'closed'; googleEnabled: boolean }
 
+/** Sheets of preview pictures, see lib/storyboard.ts */
+export interface Storyboard { url: string; w: number; h: number; count: number; cols: number; rows: number; interval: number }
+
 export interface VideoDetails {
   id: string;
   title: string;
@@ -77,6 +80,8 @@ export interface VideoDetails {
   chapters: { title: string; start: number }[];
   captions: { lang: string; name: string; url: string; auto: boolean }[];
   related: FeedItem[];
+  storyboard?: Storyboard;
+  chat?: 'live' | 'replay';
   aiLabel?: { header: string; body: string };
   originalTitle?: string;
   progress: { pos: number; dur: number | null } | null;

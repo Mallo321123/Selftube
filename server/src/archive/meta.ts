@@ -105,7 +105,7 @@ export async function archivedDetails(userId: number, videoId: string): Promise<
 
 /** Fills gaps in YouTube's answer from the offline copy; local captions are preferred. */
 export function mergeDetails(live: VideoDetails | null, saved: VideoDetails): VideoDetails & { offline?: boolean } {
-  if (!live?.title) return { ...saved, related: live?.related ?? [], offline: true };
+  if (!live?.title) return { ...saved, related: live?.related ?? [], storyboard: undefined, chat: undefined, offline: true };
   const key = (c: CaptionTrack) => `${c.lang}|${c.auto}`;
   const local = new Map(saved.captions.map((c) => [key(c), c]));
   return {

@@ -13,6 +13,7 @@ import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, configuredClients, getProjection, getStreams, recentSlowLoads, recordLoad, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { potStatus } from '../yt/potoken.js';
 import { getComments, getReplies } from '../yt/info.js';
+import { chatReplay, liveChat } from '../yt/livechat.js';
 import { fetchCaption, fetchThumb, UA } from '../yt/assets.js';
 import { videoDetails } from '../archive/meta.js';
 import { exists, filePath } from '../archive/store.js';
@@ -287,6 +288,17 @@ export async function mediaRoutes(app: FastifyInstance) {
     requireUser(req);
     const vtt = await fetchCaption(String((req.query as any).u ?? ''));
     return reply.header('content-type', 'text/vtt; charset=utf-8').header('cache-control', 'private, max-age=3600').send(vtt);
+  });
+
+  // ---------- live chat ----------
+  app.get('/api/videos/:id/chat', async (req) => {
+    requireUser(req);
+    const id = VIDEO_ID.parse((req.params as any).id);
+    // after: running stream, t/c: position in or continuation of a recorded one
+    const q = z
+      .object({ after: z.coerce.number().int().min(0).optional(), t: z.coerce.number().min(0).max(1e6).default(0), c: z.string().regex(/^[\w%=-]{10,2000}$/).optional() })
+      .parse(req.query);
+    return q.after != null ? liveChat(id, q.after) : chatReplay(id, q.t, q.c);
   });
 
   // ---------- comments ----------
