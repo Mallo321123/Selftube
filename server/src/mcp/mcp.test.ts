@@ -54,6 +54,23 @@ describe('handleRpc', () => {
   });
 });
 
+it('keeps answers small and unsubscribes without YouTube', async () => {
+  const call = vi.fn(async (m: string, path: string) => {
+    if (path === '/api/subscriptions') return [{ id: 'UC1', name: 'Great', handle: '@Great', latestAt: '2026-12-06T15:52:01.000Z' }, { id: 'UC2', name: 'Other', handle: null, latestAt: null }];
+    if (path.startsWith('/api/history')) return { items: [{ type: 'video', id: 'a', title: 't', kind: 'video', progress: { pos: 1.6 }, watchedAt: '2026-12-13T10:00:00.000Z' }] };
+    if (path === '/api/stats') return { daily: [{ day: '1', seconds: 0 }, { day: '2', seconds: 5 }], topChannels: [{ id: 'UC1', avatar: '/img/x' }] };
+    if (m === 'DELETE') return { ok: true };
+    throw new Error(`unexpected ${path}`);
+  });
+  const text = async (name: string, args = {}) => (await use(name, args, call, true)).result.content[0].text;
+  expect(await text('list_subscriptions')).toBe('2 channels\nGreat | @Great | 2026-12-06\nOther | UC2 | –');
+  expect(await text('list_subscriptions', { query: 'gre' })).toBe('1 channels\nGreat | @Great | 2026-12-06');
+  expect(JSON.parse(await text('get_watch_history'))).toEqual([{ id: 'a', title: 't', watchedS: 2, lastWatched: '2026-12-13T10:00:00.000Z' }]);
+  expect(JSON.parse(await text('get_watch_stats'))).toEqual({ daily: [{ day: '2', seconds: 5 }], topChannels: [{ id: 'UC1' }] });
+  await text('unsubscribe', { channel: 'great' });
+  expect(call).toHaveBeenLastCalledWith('DELETE', '/api/subscriptions/UC1');
+});
+
 it('turns rolling captions into paragraphs', () => {
   const vtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nhello <c>there</c>\n\n00:00:03.000 --> 00:00:05.000\nhello there\nyou &amp; me\n\n00:00:40.000 --> 00:00:42.000\nlater\n';
   expect(transcriptText(vtt)).toBe('[0:01] hello there you & me\n[0:40] later');

@@ -253,13 +253,22 @@ export interface ChannelDetails {
 
 const channelCache = new TtlCache<{ details: ChannelDetails; ch: any }>(300, 30 * 60_000);
 
+const handleCache = new TtlCache<string>(2000, 24 * 3600_000);
+
 export async function resolveChannelId(idOrHandle: string): Promise<string> {
   if (/^UC[\w-]{22}$/.test(idOrHandle)) return idOrHandle;
   const handle = idOrHandle.startsWith('@') ? idOrHandle : `@${idOrHandle}`;
-  const ep: any = await (await yt()).resolveURL(`https://www.youtube.com/@${encodeURIComponent(handle.slice(1))}`);
-  const id = ep?.payload?.browseId;
-  if (!id) throw Object.assign(new Error('Kanal nicht gefunden'), { statusCode: 404 });
-  return id;
+  return handleCache.wrap(handle.toLowerCase(), async () => {
+    const notFound = () => Object.assign(new Error('Kanal nicht gefunden'), { statusCode: 404 });
+    const resolve = async (): Promise<any> => (await yt()).resolveURL(`https://www.youtube.com/@${encodeURIComponent(handle.slice(1))}`);
+    const ep = await resolve().catch((e) => {
+      if (/status code 404/.test(String(e?.message))) throw notFound();
+      return resolve(); // fails now and then for no reason
+    });
+    const id = ep?.payload?.browseId;
+    if (!id) throw notFound();
+    return id as string;
+  });
 }
 
 export type ChannelTab = 'videos' | 'shorts' | 'streams' | 'playlists';

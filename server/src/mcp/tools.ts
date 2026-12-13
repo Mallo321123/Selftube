@@ -47,8 +47,8 @@ export function brief(i: any): unknown {
     published: i.publishedAt ?? i.publishedText,
     startsAt: i.scheduledAt,
     views: i.views ?? i.viewsText,
-    watchedS: i.progress?.pos || undefined,
-    lastWatched: i.lastWatchedAt,
+    watchedS: Math.round(i.progress?.pos ?? 0) || undefined,
+    lastWatched: i.watchedAt,
     madeWithAi: i.ai ? true : undefined,
   };
 }
@@ -92,7 +92,7 @@ export const TOOLS: Tool[] = [
         published: d.publishedText, durationS: d.durationS, views: d.views, likes: d.likes,
         live: d.isLive || undefined, startsAt: d.scheduledAt, description: d.description, chapters: d.chapters,
         captions: d.captions.map((c: any) => ({ language: c.lang, automatic: c.auto })),
-        watchedS: d.progress?.pos, liked: d.liked, watchLater: d.watchLater, madeWithAi: d.aiLabel ? true : undefined,
+        watchedS: d.progress ? Math.round(d.progress.pos) : undefined, liked: d.liked, watchLater: d.watchLater, madeWithAi: d.aiLabel ? true : undefined,
       };
     },
   }),
@@ -161,9 +161,14 @@ export const TOOLS: Tool[] = [
   tool({
     name: 'list_subscriptions',
     title: 'Subscriptions',
-    description: 'All channels the user has subscribed to.',
-    input: z.object({}),
-    run: async (_a, call) => (await call('GET', '/api/subscriptions')).map((c: any) => ({ id: c.id, name: c.name, handle: c.handle ?? undefined, latestVideo: c.latestAt })),
+    description: 'The channels the user has subscribed to, one per line: name | handle (or ID) | date of the newest video.',
+    input: z.object({ query: z.string().max(100).optional().describe('Only channels whose name or handle contains this') }),
+    run: async (a, call) => {
+      const q = a.query?.toLowerCase();
+      const list = (await call('GET', '/api/subscriptions')).filter((c: any) => !q || `${c.name} ${c.handle ?? ''}`.toLowerCase().includes(q));
+      // plain lines: JSON with all fields would cost an assistant three times as much
+      return [`${list.length} channels`, ...list.map((c: any) => `${c.name} | ${c.handle ?? c.id} | ${c.latestAt ? String(c.latestAt).slice(0, 10) : '–'}`)].join('\n');
+    },
   }),
   tool({
     name: 'get_watch_history',
@@ -180,7 +185,10 @@ export const TOOLS: Tool[] = [
     title: 'Watch statistics',
     description: 'How much the user watches: time per day, most watched channels, formats.',
     input: z.object({}),
-    run: (_a, call) => call('GET', '/api/stats'),
+    run: async (_a, call) => {
+      const s = await call('GET', '/api/stats');
+      return { ...s, daily: s.daily.filter((d: any) => d.seconds > 0), topChannels: s.topChannels.map(({ avatar: _, ...c }: any) => c) };
+    },
   }),
   tool({
     name: 'list_playlists',
@@ -253,7 +261,9 @@ export const TOOLS: Tool[] = [
     destructive: true,
     input: z.object({ channel }),
     run: async (a, call) => {
-      const c = await channelId(a.channel, call);
+      // known from the subscriptions, so this works without asking YouTube
+      const want = a.channel.replace(/^@?/, '@').toLowerCase();
+      const c = (await call('GET', '/api/subscriptions')).find((x: any) => x.id === a.channel || x.handle?.toLowerCase() === want) ?? (await channelId(a.channel, call));
       await call('DELETE', `/api/subscriptions/${c.id}`);
       return { unsubscribed: c.id };
     },
