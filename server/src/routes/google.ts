@@ -11,6 +11,8 @@ import { requireUser } from '../auth.js';
 import { decrypt, encrypt, token } from '../util/crypto.js';
 import { findChannel, tokenRequest, ytApi } from '../yt/dataapi.js';
 import { recordComment } from '../comments.js';
+import { expectMessage } from '../yt/livechat.js';
+import { TtlCache } from '../util/cache.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/youtube.force-ssl';
 const redirectUri = () => `${config.publicUrl}/api/google/callback`;
@@ -114,6 +116,27 @@ export async function googleRoutes(app: FastifyInstance) {
       }
     }
     return { ok: true, youtube };
+  });
+
+  /** Writes into the chat of a running stream. */
+  const chatIds = new TtlCache<string>(200, 30 * 60_000);
+  app.post('/api/google/chat/:id', async (req, reply) => {
+    const user = requireUser(req);
+    const id = z.string().regex(/^[\w-]{11}$/).parse((req.params as any).id);
+    const { text } = z.object({ text: z.string().trim().min(1).max(200) }).parse(req.body);
+    const liveChatId = chatIds.get(id) ?? (await ytApi(user.id, 'GET', `videos?part=liveStreamingDetails&id=${id}`)).items?.[0]?.liveStreamingDetails?.activeLiveChatId;
+    if (!liveChatId) return reply.code(400).send({ error: 'Dieser Stream hat gerade keinen Chat' });
+    chatIds.set(id, liveChatId);
+    try {
+      await ytApi(user.id, 'POST', 'liveChat/messages?part=snippet', { snippet: { liveChatId, type: 'textMessageEvent', textMessageDetails: { messageText: text } } });
+    } catch (e: any) {
+      if (e.reason === 'liveChatEnded' || e.reason === 'liveChatNotFound') chatIds.delete(id);
+      // e.g. members or subscribers only, or blocked by the channel
+      if (e.reason === 'forbidden') e.message = 'Du darfst in diesem Chat nicht schreiben. Vielleicht ist er auf Mitglieder oder Abonnenten beschränkt.';
+      throw e;
+    }
+    expectMessage(id);
+    return { ok: true };
   });
 
   app.post('/api/google/comment/:id', async (req) => {

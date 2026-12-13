@@ -181,6 +181,12 @@ export async function liveChat(id: string, after: number) {
   return { events: reset ? room.events : room.events.slice(room.events.length - (room.seq - after)), reset, seq: room.seq, ended: room.ended };
 }
 
+/** A viewer wrote something: let the next request look right away. */
+export function expectMessage(id: string) {
+  const room = rooms.get(id);
+  if (room) room.nextAt = 0;
+}
+
 // ---------- recorded streams ----------
 const seekTokens = new TtlCache<string>(500, 30 * 60_000);
 

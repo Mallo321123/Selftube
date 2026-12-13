@@ -40,6 +40,9 @@ export function ytErrorMessage(status: number, error: any): string {
   if (['ineligibleAccount', 'youtubeSignupRequired', 'authenticatedUserNotChannel'].includes(reason) || /Google\+/.test(message)) return NO_CHANNEL;
   if (reason === 'commentsDisabled') return 'Kommentare sind bei diesem Video deaktiviert';
   if (reason === 'quotaExceeded') return 'Das Tageslimit der YouTube-Schnittstelle ist aufgebraucht – bitte morgen erneut versuchen';
+  if (reason === 'rateLimitExceeded') return 'Zu viele Nachrichten in kurzer Zeit – bitte kurz warten';
+  if (reason === 'liveChatDisabled') return 'Der Chat ist bei diesem Stream deaktiviert';
+  if (reason === 'liveChatEnded' || reason === 'liveChatNotFound') return 'Der Chat ist beendet';
   return `YouTube API: ${message || status}`;
 }
 

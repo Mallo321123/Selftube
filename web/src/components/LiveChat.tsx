@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../lib/api';
+import { useQuery } from '@tanstack/react-query';
+import { api, type GoogleStatus } from '../lib/api';
 import { applyChat, type ChatEvent, type ChatMessage } from '../lib/chat';
 import { formatDuration } from '../lib/format';
 import { Icon } from './Icon';
-import { Avatar, Spinner } from './ui';
+import { Avatar, Spinner, useToast } from './ui';
 
 const SHOWN = 150;
 const ROLE = { owner: 'Kanalinhaber', mod: 'Moderator', member: 'Mitglied' };
@@ -124,6 +125,65 @@ function Message({ m }: { m: ChatMessage }) {
   );
 }
 
+const MAX = 200; // YouTube's limit per message
+
+/** Writes with the linked Google account; the message then arrives like everybody else's. */
+function ChatInput({ videoId, onSent }: { videoId: string; onSent: () => void }) {
+  const google = useQuery({ queryKey: ['google'], queryFn: () => api<GoogleStatus>('/api/google/status'), staleTime: 10 * 60_000 });
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const g = google.data;
+  if (!g?.enabled) return null;
+  if (!g.connected || g.hasChannel === false) {
+    return (
+      <p className="chat-hint muted">
+        {g.connected ? 'Zum Schreiben braucht dein Google-Konto einen YouTube-Kanal.' : 'Zum Schreiben brauchst du ein verknüpftes Google-Konto.'}{' '}
+        <Link to="/settings/account" style={{ textDecoration: 'underline' }}>
+          Zu den Einstellungen
+        </Link>
+      </p>
+    );
+  }
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    try {
+      await api(`/api/google/chat/${videoId}`, { method: 'POST', body: { text } });
+      setText('');
+      onSent();
+    } catch (e: any) {
+      toast(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="chat-input"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+    >
+      <input
+        className="input"
+        placeholder={g.channelTitle ? `Als „${g.channelTitle}“ schreiben…` : 'Nachricht schreiben…'}
+        aria-label="Nachricht an den Live-Chat"
+        value={text}
+        maxLength={MAX}
+        autoComplete="off"
+        enterKeyHint="send"
+        onChange={(e) => setText(e.target.value)}
+      />
+      {text.length > MAX - 50 && <span className="muted">{MAX - text.length}</span>}
+      <button className="pill blue sm" disabled={!text.trim() || busy}>
+        Senden
+      </button>
+    </form>
+  );
+}
+
 export function LiveChat({ videoId, kind, onClose }: { videoId: string; kind: 'live' | 'replay'; onClose: () => void }) {
   const live = useLive(videoId, kind === 'live');
   const replay = useReplay(videoId, kind === 'replay');
@@ -146,6 +206,7 @@ export function LiveChat({ videoId, kind, onClose }: { videoId: string; kind: 'l
           <Icon name="close" />
         </button>
       </div>
+      <div className="chat-body-wrap">
       <div
         className="chat-list"
         ref={box}
@@ -167,6 +228,8 @@ export function LiveChat({ videoId, kind, onClose }: { videoId: string; kind: 'l
           Zu den neuesten Nachrichten
         </button>
       )}
+      </div>
+      {kind === 'live' && !ended && <ChatInput videoId={videoId} onSent={() => setFollow(true)} />}
     </section>
   );
 }
