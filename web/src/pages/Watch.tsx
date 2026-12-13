@@ -212,7 +212,7 @@ function CommentBox({ videoId, parentId, onDone }: { videoId: string; parentId?:
 
 function Comments({ videoId }: { videoId: string }) {
   const [sort, setSort] = useState<'top' | 'new'>('top');
-  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean }>('/api/google/status'), staleTime: 10 * 60_000 });
+  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean; hasChannel?: boolean | null }>('/api/google/status'), staleTime: 10 * 60_000 });
   const q = useInfiniteQuery({
     queryKey: ['comments', videoId, sort],
     queryFn: ({ pageParam }) => api<{ items: Comment[]; continuation?: string; countText?: string }>(`/api/videos/${videoId}/comments?sort=${sort}${pageParam ? `&c=${encodeURIComponent(pageParam)}` : ''}`),
@@ -220,6 +220,7 @@ function Comments({ videoId }: { videoId: string }) {
     getNextPageParam: (l) => l.continuation,
     staleTime: 5 * 60_000,
   });
+  const canComment = !!google.data?.connected && google.data.hasChannel !== false;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];
   return (
@@ -240,10 +241,15 @@ function Comments({ videoId }: { videoId: string }) {
           </Menu>
         )}
       </div>
-      {google.data?.connected && <CommentBox videoId={videoId} />}
+      {canComment && <CommentBox videoId={videoId} />}
+      {google.data?.connected && !canComment && (
+        <p className="muted">
+          Zum Kommentieren braucht dein verknüpftes Google-Konto einen YouTube-Kanal. <Link to="/settings/account" style={{ textDecoration: 'underline' }}>So geht’s</Link>
+        </p>
+      )}
       {q.error && <div className="muted">Kommentare konnten nicht geladen werden.</div>}
       {items.map((c) => (
-        <CommentItem key={c.id} c={c} videoId={videoId} googleConnected={!!google.data?.connected} />
+        <CommentItem key={c.id} c={c} videoId={videoId} googleConnected={canComment} />
       ))}
       <Sentinel onVisible={() => q.hasNextPage && !q.isFetchingNextPage && q.fetchNextPage()} disabled={!q.hasNextPage} />
       {q.isFetching && <Spinner />}

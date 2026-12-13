@@ -40,6 +40,18 @@ async function accessToken(userId: number): Promise<string> {
   return t.access_token;
 }
 
+const NO_CHANNEL = 'Dein verknüpftes Google-Konto hat keinen YouTube-Kanal. Ohne Kanal kann YouTube keine Kommentare annehmen. Hilfe dazu unter Einstellungen → Konto.';
+
+/** YouTube's error in words that help; its own text is partly from the Google+ days. */
+export function ytErrorMessage(status: number, error: any): string {
+  const reason: string = error?.errors?.[0]?.reason ?? '';
+  const message: string = error?.message ?? '';
+  if (['ineligibleAccount', 'youtubeSignupRequired', 'authenticatedUserNotChannel'].includes(reason) || /Google\+/.test(message)) return NO_CHANNEL;
+  if (reason === 'commentsDisabled') return 'Kommentare sind bei diesem Video deaktiviert';
+  if (reason === 'quotaExceeded') return 'Das Tageslimit der YouTube-Schnittstelle ist aufgebraucht – bitte morgen erneut versuchen';
+  return `YouTube API: ${message || status}`;
+}
+
 async function ytApi(userId: number, method: string, path: string, body?: unknown) {
   const at = await accessToken(userId);
   const res = await request(`https://www.googleapis.com/youtube/v3/${path}`, {
@@ -49,8 +61,23 @@ async function ytApi(userId: number, method: string, path: string, body?: unknow
   });
   const text = await res.body.text();
   const j = text ? JSON.parse(text) : {};
-  if (res.statusCode >= 400) throw Object.assign(new Error(`YouTube API: ${j.error?.message ?? res.statusCode}`), { statusCode: 502 });
+  if (res.statusCode >= 400) throw Object.assign(new Error(ytErrorMessage(res.statusCode, j.error)), { statusCode: 502 });
   return j;
+}
+
+/**
+ * Looks the channel up again while none is known: it may have been created
+ * after linking. `null` = YouTube didn't answer, so we can't tell.
+ */
+async function findChannel(userId: number): Promise<{ title: string | null; hasChannel: boolean | null }> {
+  try {
+    const j = await ytApi(userId, 'GET', 'channels?part=snippet&mine=true');
+    const title: string | null = j.items?.[0]?.snippet?.title ?? null;
+    if (title) await sql`UPDATE google_accounts SET channel_title = ${title} WHERE user_id = ${userId}`;
+    return { title, hasChannel: !!j.items?.length };
+  } catch {
+    return { title: null, hasChannel: null };
+  }
 }
 
 async function syncLocalLike(userId: number, videoId: string, liked: boolean) {
@@ -70,7 +97,10 @@ export async function googleRoutes(app: FastifyInstance) {
     const user = requireUser(req);
     if (!enabled()) return { enabled: false, connected: false };
     const [row] = await sql<{ channel_title: string | null }[]>`SELECT channel_title FROM google_accounts WHERE user_id = ${user.id}`;
-    return { enabled: true, connected: !!row, channelTitle: row?.channel_title ?? null };
+    if (!row) return { enabled: true, connected: false, channelTitle: null, hasChannel: null };
+    if (row.channel_title) return { enabled: true, connected: true, channelTitle: row.channel_title, hasChannel: true };
+    const c = await findChannel(user.id);
+    return { enabled: true, connected: true, channelTitle: c.title, hasChannel: c.hasChannel };
   });
 
   app.get('/api/google/connect', async (req, reply) => {
@@ -84,7 +114,7 @@ export async function googleRoutes(app: FastifyInstance) {
       response_type: 'code',
       scope: SCOPE,
       access_type: 'offline',
-      prompt: 'consent',
+      prompt: 'select_account consent', // lets you pick another account when linking again
       include_granted_scopes: 'true',
       state,
     });

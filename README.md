@@ -195,7 +195,7 @@ Provider-Image und yt-dlp-Plugin sind auf dieselbe Version (2.0.2) gepinnt; bei 
 
 1. In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt anlegen und die **YouTube Data API v3** aktivieren.
 2. Einen OAuth-Client vom Typ *Webanwendung* erstellen, Redirect-URI: `${PUBLIC_URL}/api/google/callback`.
-3. `GOOGLE_CLIENT_ID` und `GOOGLE_CLIENT_SECRET` setzen. Solange die App im Testmodus ist, die Google-Konten der Benutzer als Testnutzer eintragen.
+3. `GOOGLE_CLIENT_ID` und `GOOGLE_CLIENT_SECRET` setzen. Zum Kommentieren braucht das verknüpfte Konto einen [YouTube-Kanal](https://www.youtube.com/create_channel). Solange die App im Testmodus ist, die Google-Konten der Benutzer als Testnutzer eintragen.
 4. Jeder Benutzer verknüpft sein Konto selbst unter *Einstellungen → Konto*.
 
 Likes landen immer in der lokalen Playlist „Mag ich“. Mit verknüpftem Konto werden sie zusätzlich auf YouTube gesetzt. Kontingent: 10.000 Einheiten pro Tag und Projekt (ein Like = 50, ein Kommentar = 50).

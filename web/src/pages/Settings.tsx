@@ -348,7 +348,7 @@ function AccountSettings() {
   const toast = useToast();
   const qc = useQueryClient();
   const [params] = useSearchParams();
-  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean; channelTitle?: string }>('/api/google/status') });
+  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean; channelTitle?: string | null; hasChannel?: boolean | null }>('/api/google/status') });
   const [pw, setPw] = useState({ current: '', next: '' });
   useEffect(() => {
     const g = params.get('google');
@@ -372,6 +372,19 @@ function AccountSettings() {
             Der Administrator hat die Google-Integration nicht eingerichtet (<code>GOOGLE_CLIENT_ID</code>/<code>GOOGLE_CLIENT_SECRET</code>).
           </p>
         ) : google.data.connected ? (
+          <>
+          {google.data.hasChannel === false && (
+            <div className="muted" style={{ marginBottom: 16 }}>
+              <b>Dieses Konto hat keinen YouTube-Kanal, deshalb kannst du nicht kommentieren.</b>
+              <ul>
+                <li>
+                  Kanal anlegen: <a href="https://www.youtube.com/create_channel" target="_blank" rel="noreferrer">youtube.com/create_channel</a> öffnen, dabei mit genau
+                  diesem Google-Konto angemeldet sein. Danach diese Seite neu laden.
+                </li>
+                <li>Du hast schon einen Kanal? Dann die Verknüpfung trennen, neu verknüpfen und bei Google das Konto oder den Kanal auswählen, mit dem du kommentieren willst.</li>
+              </ul>
+            </div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <span>
               Verknüpft{google.data.channelTitle ? ` mit „${google.data.channelTitle}“` : ''}
@@ -387,6 +400,7 @@ function AccountSettings() {
               Trennen
             </button>
           </div>
+          </>
         ) : (
           <a className="pill primary" href="/api/google/connect">
             Mit Google verknüpfen
