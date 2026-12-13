@@ -22,6 +22,7 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 - **360°- und VR180-Videos:** umsehen durch Ziehen oder mit W/A/S/D, zoomen mit +/−, mit zwei Fingern oder im Vollbild mit dem Mausrad. Archiv und Downloads speichern das ganze Panorama samt Projektionsangaben, die Dateien laufen auch in anderen 360°-fähigen Playern.
 - **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
 - **Optionales Google-Konto pro Benutzer:** nur zum Liken und Kommentieren über die offizielle YouTube Data API.
+- **Meine Kommentare:** alle über Selftube geschriebenen und per Takeout importierten Kommentare mit ihren Antworten. Neue Antworten werden stündlich gesucht (bei Themen, in denen 30 Tage nichts passiert ist, täglich) und oben in der Leiste angezeigt.
 - **PWA:** lässt sich auf Handy und Desktop wie eine App installieren.
 
 ## Schnellstart (Docker)
@@ -206,7 +207,7 @@ Likes landen immer in der lokalen Playlist „Mag ich“. Mit verknüpftem Konto
 2. Unter „Mehrere Formate“ für den Verlauf **JSON** wählen (HTML geht auch). Die hochgeladenen Videos selbst brauchst du nicht.
 3. Das ZIP unter *Einstellungen → Import* hochladen. Mehrteilige Exporte kannst du zusammen hochladen.
 
-Dateien werden am Inhalt erkannt, nicht am (übersetzten) Namen. Mehrfaches Importieren erzeugt keine Duplikate. Takeout enthält keine Abspielpositionen; importierte Videos tauchen deshalb im Verlauf ohne Fortschrittsbalken auf. Titel von Playlist-Videos werden im Hintergrund nachgeladen.
+Dateien werden am Inhalt erkannt, nicht am (übersetzten) Namen. Mehrfaches Importieren erzeugt keine Duplikate. Takeout enthält keine Abspielpositionen; importierte Videos tauchen deshalb im Verlauf ohne Fortschrittsbalken auf. Titel von Playlist-Videos werden im Hintergrund nachgeladen. Eigene Kommentare erscheinen unter *Meine Kommentare*; Kommentare zu Community-Beiträgen werden ausgelassen.
 
 ## Entwicklung
 

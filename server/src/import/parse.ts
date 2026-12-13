@@ -23,10 +23,13 @@ export interface PlaylistEntry {
   source?: string;
 }
 
+export interface CommentEntry { id: string; videoId: string; text: string; createdAt: string }
+
 export type Classified =
   | { kind: 'subscriptions'; data: SubEntry[] }
   | { kind: 'history'; data: HistoryEntry[] }
   | { kind: 'playlist'; data: PlaylistEntry }
+  | { kind: 'comments'; data: CommentEntry[] }
   | { kind: 'skip'; reason: string };
 
 const VID = /^[\w-]{11}$/;
@@ -110,6 +113,35 @@ export function parsePlaylistCsv(text: string, path: string): PlaylistEntry | nu
   if (items.length === 0) return null;
   const name = playlistNameFromFile(path);
   return { name, special: SPECIALS[name.toLowerCase()], items: dedupe(items, (i) => i.videoId) };
+}
+
+// ---------- comments ----------
+const COMMENT_ID = /^Ug[\w-]{18,}(\.[\w-]{10,})?$/;
+
+/** Comment texts are exported as JSON segments: {"text":"Hi "},{"text":"there"} */
+export function commentText(raw: string): string {
+  try {
+    const parts = JSON.parse(`[${raw}]`);
+    if (parts.every((p: any) => p && typeof p === 'object')) return parts.map((p: any) => p.text ?? '').join('');
+  } catch {}
+  return raw;
+}
+
+/**
+ * Columns are found by content, as their names are localized and their number
+ * changed over time; the comment's own ID always comes first. Comments on
+ * community posts have no video and are left out.
+ */
+export function parseCommentsCsv(text: string): CommentEntry[] {
+  const out: CommentEntry[] = [];
+  for (const r of parseCsv(text)) {
+    if (!COMMENT_ID.test(r[0])) continue;
+    const videoId = r.find((f) => VID.test(f));
+    const time = r.find((f) => /^\d{4}-\d{2}-\d{2}[T ]/.test(f) && !Number.isNaN(Date.parse(f)));
+    const body = r.find((f) => f.startsWith('{"')) ?? '';
+    if (videoId && time) out.push({ id: r[0], videoId, text: commentText(body), createdAt: new Date(time).toISOString() });
+  }
+  return dedupe(out, (c) => c.id);
 }
 
 // ---------- watch history ----------
@@ -262,6 +294,8 @@ export function classify(path: string, text: string): Classified {
     return data.length ? { kind: 'history', data } : { kind: 'skip', reason: 'kein Wiedergabeverlauf gefunden' };
   }
   if (ext === 'csv') {
+    const comments = parseCommentsCsv(text);
+    if (comments.length) return { kind: 'comments', data: comments };
     if (SUBS_NAME.test(name)) {
       const subs = parseSubscriptionsCsv(text);
       if (subs.length) return { kind: 'subscriptions', data: subs };

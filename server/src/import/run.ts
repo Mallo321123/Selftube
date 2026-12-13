@@ -5,7 +5,8 @@ import path from 'node:path';
 import { sql } from '../db.js';
 import { rememberVideos } from '../library.js';
 import { ensureChannels } from '../yt/feeds.js';
-import { classify, type HistoryEntry, type PlaylistEntry, type SubEntry } from './parse.js';
+import { addComments } from '../comments.js';
+import { classify, type CommentEntry, type HistoryEntry, type PlaylistEntry, type SubEntry } from './parse.js';
 import { isSqlite, parseAppJson, parseFreeTube, parseNewPipeDb, parseOpml, type Bundle } from './apps.js';
 import { invalidateBlocked } from '../library.js';
 
@@ -17,6 +18,7 @@ export interface UploadedFile { path: string; filename: string }
 export interface ImportSummary {
   subscriptions: number;
   history: number;
+  comments: number;
   playlists: { name: string; count: number }[];
   files: { name: string; result: string }[];
 }
@@ -54,10 +56,11 @@ function readZipEntries(file: string, onEntry: (name: string, buf: Buffer) => Pr
 
 /** Parses all uploaded files and writes everything for one user. */
 export async function runImport(importId: number, userId: number, files: UploadedFile[]): Promise<void> {
-  const summary: ImportSummary = { subscriptions: 0, history: 0, playlists: [], files: [] };
+  const summary: ImportSummary = { subscriptions: 0, history: 0, comments: 0, playlists: [], files: [] };
   const subs: SubEntry[] = [];
   const history: HistoryEntry[] = [];
   const playlists: PlaylistEntry[] = [];
+  const comments: CommentEntry[] = [];
 
   const blocked: SubEntry[] = [];
   const short = (name: string) => name.split('/').slice(-2).join('/');
@@ -102,10 +105,11 @@ export async function runImport(importId: number, userId: number, files: Uploade
     if (c.kind === 'subscriptions') subs.push(...c.data);
     else if (c.kind === 'history') history.push(...c.data);
     else if (c.kind === 'playlist') playlists.push(c.data);
+    else if (c.kind === 'comments') comments.push(...c.data);
     if (c.kind !== 'skip' || /\.(csv|json)$/i.test(name) || /watch|verlauf/i.test(name)) {
       summary.files.push({
         name: short(name),
-        result: c.kind === 'skip' ? `übersprungen (${c.reason})` : c.kind === 'playlist' ? `Playlist "${c.data.name}" (${c.data.items.length})` : `${c.kind === 'history' ? 'Verlauf' : 'Abos'} (${c.data.length})`,
+        result: c.kind === 'skip' ? `übersprungen (${c.reason})` : c.kind === 'playlist' ? `Playlist "${c.data.name}" (${c.data.items.length})` : `${{ history: 'Verlauf', subscriptions: 'Abos', comments: 'Kommentare' }[c.kind]} (${c.data.length})`,
       });
     }
   };
@@ -213,6 +217,10 @@ export async function runImport(importId: number, userId: number, files: Uploade
       }
       summary.playlists.push({ name: p.special === 'liked' ? 'Mag ich' : p.special === 'watch_later' ? 'Später ansehen' : p.name, count: p.items.length });
     }
+
+    // ----- own comments (answers are looked up in the background) -----
+    await addComments(userId, comments);
+    summary.comments = comments.length;
 
     // ----- blocked channels (Selftube export) -----
     if (blocked.length) {

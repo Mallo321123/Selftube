@@ -14,6 +14,8 @@ import { mediaRoutes } from './routes/media.js';
 import { browseRoutes } from './routes/browse.js';
 import { libraryRoutes } from './routes/library.js';
 import { importRoutes } from './routes/imports.js';
+import { commentRoutes } from './routes/comments.js';
+import { startReplyChecks } from './comments.js';
 import { googleRoutes } from './routes/google.js';
 import { startScheduler } from './yt/feeds.js';
 import { RateLimiter } from './security/limiter.js';
@@ -100,6 +102,7 @@ await app.register(dataRoutes);
 await app.register(archiveRoutes);
 await app.register(importRoutes);
 await app.register(googleRoutes);
+await app.register(commentRoutes);
 
 app.get('/api/healthz', async () => {
   await sql`SELECT 1`;
@@ -133,6 +136,7 @@ setInterval(() => void sql`DELETE FROM sessions WHERE expires_at < now()`.catch(
 startYtdlpUpdater((m) => app.log.info(m));
 startVpnMonitor((m) => app.log.info(m));
 await startArchive((m) => app.log.info(m));
+startReplyChecks((m) => app.log.info(m));
 
 const shutdown = async () => {
   clearInterval(timer);

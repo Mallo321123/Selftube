@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type Settings as S } from '../lib/api';
+import { api, type GoogleStatus, type Settings as S } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Icon, type IconName } from '../components/Icon';
 import { Avatar, Switch, useDocumentTitle, useToast } from '../components/ui';
@@ -348,7 +348,7 @@ function AccountSettings() {
   const toast = useToast();
   const qc = useQueryClient();
   const [params] = useSearchParams();
-  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean; channelTitle?: string | null; hasChannel?: boolean | null }>('/api/google/status') });
+  const google = useQuery({ queryKey: ['google'], queryFn: () => api<GoogleStatus>('/api/google/status') });
   const [pw, setPw] = useState({ current: '', next: '' });
   useEffect(() => {
     const g = params.get('google');
@@ -440,7 +440,7 @@ function AccountSettings() {
   );
 }
 
-interface ImportRow { id: number; status: string; summary: { subscriptions?: number; history?: number; playlists?: { name: string; count: number }[]; files?: { name: string; result: string }[] }; error?: string; createdAt: string }
+interface ImportRow { id: number; status: string; summary: { subscriptions?: number; history?: number; comments?: number; playlists?: { name: string; count: number }[]; files?: { name: string; result: string }[] }; error?: string; createdAt: string }
 
 function ImportSettings() {
   const qc = useQueryClient();
@@ -490,7 +490,7 @@ function ImportSettings() {
     <>
       <h2>Daten importieren</h2>
       <p className="lead">
-        Abos, Wiedergabeverlauf und Playlists aus Google Takeout oder einer anderen App übernehmen. Mehrfaches Importieren ist unproblematisch – Duplikate werden
+        Abos, Wiedergabeverlauf, Playlists und eigene Kommentare aus Google Takeout oder einer anderen App übernehmen. Mehrfaches Importieren ist unproblematisch – Duplikate werden
         zusammengeführt.
       </p>
       <h3>Aus Google Takeout</h3>
@@ -504,6 +504,7 @@ function ImportSettings() {
         </li>
         <li>
           Unter „Mehrere Formate“ für den <b>Verlauf</b> am besten <b>JSON</b> wählen (HTML wird auch unterstützt). Videos musst du nicht mit exportieren.
+          Lass „Kommentare“ ausgewählt, wenn du deine bisherigen Kommentare unter „Meine Kommentare“ sehen willst.
         </li>
         <li>Lade das ZIP-Archiv (oder einzelne CSV/JSON/HTML-Dateien) hier hoch.</li>
       </ol>
@@ -551,6 +552,7 @@ function ImportSettings() {
             <div style={{ marginTop: 8 }}>
               {i.summary.subscriptions ? <div>{i.summary.subscriptions} Abos</div> : null}
               {i.summary.history ? <div>{i.summary.history} Videos im Verlauf</div> : null}
+              {i.summary.comments ? <div>{i.summary.comments} eigene Kommentare</div> : null}
               {i.summary.playlists?.map((p) => (
                 <div key={p.name}>
                   Playlist „{p.name}“: {p.count} Videos

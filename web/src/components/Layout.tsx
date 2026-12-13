@@ -159,6 +159,20 @@ function VpnStatus() {
   );
 }
 
+/** Shows up only while there are unread answers to the user's comments. */
+function CommentAnswers() {
+  const q = useQuery({ queryKey: ['comments-unread'], queryFn: () => api<{ unread: number }>('/api/my-comments/unread'), refetchInterval: 5 * 60_000 });
+  const n = q.data?.unread ?? 0;
+  if (!n) return null;
+  const label = `${n} neue ${n === 1 ? 'Antwort' : 'Antworten'} auf deine Kommentare`;
+  return (
+    <Link to="/feed/comments" className="icon-btn answers-btn" title={label} aria-label={label}>
+      <Icon name="bell" />
+      <span className="count">{n > 99 ? '99+' : n}</span>
+    </Link>
+  );
+}
+
 /** Downloads being prepared on the server (survives navigation). */
 function DownloadTray() {
   const list = useDownloads();
@@ -264,6 +278,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <SideLink to="/playlist?list=watch_later" icon="clock" label="Später ansehen" />
         <SideLink to="/playlist?list=liked" icon="like" label="Videos mit „Mag ich“" />
         <SideLink to="/feed/archive" icon="archive" label="Archiv" />
+        <SideLink to="/feed/comments" icon="comment" label="Meine Kommentare" />
         <SideLink to="/feed/stats" icon="stats" label="Statistiken" />
       </div>
       <div className="side-section">
@@ -349,6 +364,7 @@ export function Layout() {
           <SearchBox />
         </div>
         <div className="topbar-right">
+          <CommentAnswers />
           <VpnStatus />
           <UserMenu />
         </div>

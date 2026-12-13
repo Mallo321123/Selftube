@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type Comment, type VideoDetails, type VideoItem } from '../lib/api';
+import { api, type Comment, type GoogleStatus, type VideoDetails, type VideoItem } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { compactNumber, countdown, formatDuration, startLabel, thumb } from '../lib/format';
 import { loadShaka, prefetchStreams } from '../lib/streams';
 import { Player } from '../components/Player';
 import { CompactVideo, videoHref } from '../components/VideoCard';
 import { SaveDialog } from '../components/SaveDialog';
+import { CommentBox } from '../components/CommentBox';
 import { RichText, seekTo } from '../components/RichText';
 import { Transcript } from '../components/Transcript';
 import { ArchiveActions } from '../components/ArchiveActions';
@@ -171,48 +172,9 @@ function CommentItem({ c, videoId, reply, googleConnected }: { c: Comment; video
   );
 }
 
-function CommentBox({ videoId, parentId, onDone }: { videoId: string; parentId?: string; onDone?: () => void }) {
-  const [text, setText] = useState('');
-  const [focused, setFocused] = useState(!!parentId);
-  const [busy, setBusy] = useState(false);
-  const toast = useToast();
-  const { user } = useAuth();
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await api(`/api/google/comment/${videoId}`, { method: 'POST', body: { text, parentId } });
-      setText('');
-      toast(parentId ? 'Antwort gepostet' : 'Kommentar gepostet');
-      onDone?.();
-    } catch (e: any) {
-      toast(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="comment" style={{ marginTop: parentId ? 8 : 0 }}>
-      <Avatar name={user?.username} size={parentId ? 24 : 40} />
-      <div style={{ flex: 1 }}>
-        <textarea className="underline-input" rows={1} placeholder={parentId ? 'Antworten…' : 'Kommentieren…'} value={text} onFocus={() => setFocused(true)} onChange={(e) => setText(e.target.value)} />
-        {focused && (
-          <div className="dialog-actions" style={{ padding: '8px 0 0' }}>
-            <button className="pill" style={{ background: 'none' }} onClick={() => (setFocused(false), setText(''), onDone?.())}>
-              Abbrechen
-            </button>
-            <button className="pill blue" disabled={!text.trim() || busy} onClick={submit}>
-              {parentId ? 'Antworten' : 'Kommentieren'}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function Comments({ videoId }: { videoId: string }) {
   const [sort, setSort] = useState<'top' | 'new'>('top');
-  const google = useQuery({ queryKey: ['google'], queryFn: () => api<{ enabled: boolean; connected: boolean; hasChannel?: boolean | null }>('/api/google/status'), staleTime: 10 * 60_000 });
+  const google = useQuery({ queryKey: ['google'], queryFn: () => api<GoogleStatus>('/api/google/status'), staleTime: 10 * 60_000 });
   const q = useInfiniteQuery({
     queryKey: ['comments', videoId, sort],
     queryFn: ({ pageParam }) => api<{ items: Comment[]; continuation?: string; countText?: string }>(`/api/videos/${videoId}/comments?sort=${sort}${pageParam ? `&c=${encodeURIComponent(pageParam)}` : ''}`),

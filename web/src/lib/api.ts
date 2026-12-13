@@ -135,6 +135,14 @@ export interface ArchiveUsage {
 
 export interface Segment { uuid: string; category: string; action: string; start: number; end: number }
 
+export interface GoogleStatus {
+  enabled: boolean;
+  connected: boolean;
+  channelTitle?: string | null;
+  /** null = unknown */
+  hasChannel?: boolean | null;
+}
+
 export interface Comment {
   id: string;
   author: string;

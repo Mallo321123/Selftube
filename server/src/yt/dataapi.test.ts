@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ytErrorMessage } from './google.js';
+import { ytErrorMessage } from './dataapi.js';
 
 it('explains a missing channel instead of mentioning Google+', () => {
   const old = { message: "The caller's YouTube account is not connected to Google+.", errors: [{ reason: 'ineligibleAccount' }] };

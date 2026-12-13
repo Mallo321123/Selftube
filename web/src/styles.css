@@ -2355,3 +2355,56 @@ button.link { background: none; border: 0; color: inherit; text-decoration: unde
     margin-top: 12px;
   }
 }
+
+/* ---------- own comments ---------- */
+.answers-btn {
+  position: relative;
+}
+.answers-btn .count {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #cc0000;
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.my-thread {
+  padding: 16px 0 20px;
+  border-bottom: 1px solid var(--divider);
+}
+.my-thread-video {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.my-thread-video img {
+  width: 96px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.my-thread-video .t {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.my-thread .comment.reply {
+  margin-left: 48px;
+}
+.new-chip {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #cc0000;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+}
