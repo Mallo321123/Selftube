@@ -142,6 +142,9 @@ export interface CommentDTO {
   replyCount?: string;
   pinned: boolean;
   hearted: boolean;
+  /** answers to this reply that YouTube sent along */
+  replies?: CommentDTO[];
+  /** loads the replies, or those after `replies` */
   repliesToken?: string;
 }
 
@@ -164,11 +167,24 @@ function commentDto(thread: any): CommentDTO | null {
   };
 }
 
-function storeReplies(thread: any): string {
+/** `more`: the first replies were delivered already, the token continues after them. */
+function storeReplies(thread: any, more = false): string {
   const token = randomBytes(12).toString('base64url');
-  continuations.set(`r:${token}`, thread);
+  continuations.set(`r:${token}`, { thread, more });
   return token;
 }
+
+/**
+ * Replies are threads themselves (answers to answers, up to three levels).
+ * YouTube sends the first ones of each level along.
+ */
+export function replyDto(thread: any): CommentDTO | null {
+  const c = commentDto({ comment: thread.comment ?? thread });
+  if (!c || !thread.has_replies) return c;
+  if (!thread.replies) return { ...c, repliesToken: storeReplies(thread) };
+  return { ...c, replies: replyList(thread), repliesToken: thread.has_continuation ? storeReplies(thread, true) : undefined };
+}
+const replyList = (page: any) => (page.replies ?? []).map(replyDto).filter(Boolean) as CommentDTO[];
 
 export async function getComments(id: string, sort: 'TOP_COMMENTS' | 'NEWEST_FIRST', token?: string) {
   let page: any;
@@ -185,17 +201,13 @@ export async function getComments(id: string, sort: 'TOP_COMMENTS' | 'NEWEST_FIR
 }
 
 export async function getReplies(token: string) {
-  const key = token.startsWith('r:') ? token : `r:${token}`;
-  let thread = continuations.get(key);
-  if (!thread) throw Object.assign(new Error('Fortsetzung abgelaufen'), { statusCode: 410 });
-  thread = thread.replies ? await thread.getContinuation() : await thread.getReplies();
-  const replies = (thread.replies ?? []).map((r: any) => commentDto({ comment: r })).filter(Boolean);
-  let next: string | undefined;
-  if (thread.has_continuation) {
-    next = randomBytes(12).toString('base64url');
-    continuations.set(`r:${next}`, thread);
-  }
-  return { items: replies, continuation: next };
+  const stored = continuations.get(`r:${token}`);
+  if (!stored) throw Object.assign(new Error('Fortsetzung abgelaufen'), { statusCode: 410 });
+  const { thread, more } = stored;
+  let page = thread;
+  if (more) page = await thread.getContinuation();
+  else if (!thread.is_prepopulated) await thread.getReplies();
+  return { items: replyList(page), continuation: page.replies && page.has_continuation ? storeReplies(page, true) : undefined };
 }
 
 // ---------- search ----------

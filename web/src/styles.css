@@ -2408,3 +2408,9 @@ button.link { background: none; border: 0; color: inherit; text-decoration: unde
   font-size: 11px;
   font-weight: 500;
 }
+@media (max-width: 600px) {
+  /* answers to answers: don't run out of width */
+  .comment.reply .comment.reply {
+    margin-left: -24px;
+  }
+}

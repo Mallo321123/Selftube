@@ -154,11 +154,15 @@ function CommentItem({ c, videoId, reply, googleConnected }: { c: Comment; video
             {c.replyCount} {c.replyCount === '1' ? 'Antwort' : 'Antworten'}
           </button>
         )}
-        {showReplies && (
+        {(showReplies || !!c.replies?.length) && (
           <div style={{ marginTop: 8 }}>
+            {c.replies?.map((r) => (
+              <CommentItem key={r.id} c={r} videoId={videoId} reply googleConnected={googleConnected} />
+            ))}
             {replies.data?.pages.flatMap((p) => p.items).map((r) => (
               <CommentItem key={r.id} c={r} videoId={videoId} reply googleConnected={googleConnected} />
             ))}
+            {replies.error && <div className="muted">Antworten konnten nicht geladen werden.</div>}
             {replies.isFetching && <Spinner />}
             {replies.hasNextPage && !replies.isFetching && (
               <button className="replies-btn" onClick={() => replies.fetchNextPage()}>
@@ -166,6 +170,11 @@ function CommentItem({ c, videoId, reply, googleConnected }: { c: Comment; video
               </button>
             )}
           </div>
+        )}
+        {reply && c.repliesToken && !showReplies && (
+          <button className="replies-btn" onClick={() => setShowReplies(true)}>
+            {c.replies?.length ? 'Weitere Antworten anzeigen' : 'Antworten anzeigen'}
+          </button>
         )}
       </div>
     </div>

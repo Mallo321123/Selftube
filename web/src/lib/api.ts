@@ -155,6 +155,9 @@ export interface Comment {
   replyCount?: string;
   pinned: boolean;
   hearted: boolean;
+  /** answers to this reply, already loaded */
+  replies?: Comment[];
+  /** loads the replies, or those after `replies` */
   repliesToken?: string;
 }
 
