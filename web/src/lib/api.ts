@@ -37,6 +37,8 @@ export interface Settings {
     autoplayNext: boolean;
     quality: 'auto' | '2160' | '1440' | '1080' | '720' | '480' | '360' | '240' | '144';
     codec: 'auto' | 'av1' | 'vp9' | 'h264';
+    /** seconds loaded ahead */
+    buffer: '30' | '60' | '120' | '300';
     speed: number;
     volume: number;
     muted: boolean;

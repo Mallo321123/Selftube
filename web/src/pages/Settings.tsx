@@ -115,6 +115,14 @@ function PlayerSettings() {
           <option value="h264">H.264</option>
         </select>
       </Row>
+      <Row label="Vorausladen" hint="Mehr überbrückt Aussetzer, braucht aber mehr Arbeitsspeicher und Daten. Bei hoher Auflösung begrenzt der Browser den Puffer.">
+        <select className="input" value={p.buffer} onChange={(e) => set('player', { buffer: e.target.value as any })}>
+          <option value="30">30 Sekunden</option>
+          <option value="60">1 Minute</option>
+          <option value="120">2 Minuten</option>
+          <option value="300">5 Minuten</option>
+        </select>
+      </Row>
       <Row label="Standard-Geschwindigkeit">
         <select className="input" value={p.speed} onChange={(e) => set('player', { speed: Number(e.target.value) })}>
           {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => (

@@ -252,7 +252,8 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
       const p = playerRef.current;
       p.configure({
         streaming: {
-          bufferingGoal: 30,
+          // more than the browser has room for is fine: Shaka lowers the goal by itself then
+          bufferingGoal: Number(settings.player.buffer),
           rebufferingGoal: 1,
           bufferBehind: 30,
           retryParameters: { maxAttempts: 4, baseDelay: 400, backoffFactor: 2, timeout: 20000 },

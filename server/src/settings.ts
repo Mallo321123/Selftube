@@ -9,6 +9,8 @@ export const settingsSchema = z.object({
       autoplayNext: z.boolean().default(true),
       quality: z.enum(['auto', '2160', '1440', '1080', '720', '480', '360', '240', '144']).default('auto'),
       codec: z.enum(['auto', 'av1', 'vp9', 'h264']).default('auto'),
+      /** seconds loaded ahead */
+      buffer: z.enum(['30', '60', '120', '300']).default('30'),
       speed: z.number().min(0.25).max(4).default(1),
       volume: z.number().min(0).max(1).default(1),
       muted: z.boolean().default(false),

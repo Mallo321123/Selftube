@@ -22,7 +22,7 @@ Ein selbst gehosteter, anonymer YouTube-Client mit Mehrbenutzerbetrieb und einer
 - **Vorschaubilder beim Spulen:** Über der Zeitleiste erscheint das Bild der jeweiligen Stelle, auch beim Ziehen mit dem Finger. Bei laufenden Streams und ohne Verbindung zu YouTube gibt es keine.
 - **Premieren und geplante Livestreams:** werden im Abo-Feed mit Startzeit angezeigt, die Videoseite zählt bis zum Start herunter und startet dann von selbst. Livestreams und Premieren lassen sich getrennt ausblenden.
 - **360°- und VR180-Videos:** umsehen durch Ziehen oder mit W/A/S/D, zoomen mit +/−, mit zwei Fingern oder im Vollbild mit dem Mausrad. Archiv und Downloads speichern das ganze Panorama samt Projektionsangaben, die Dateien laufen auch in anderen 360°-fähigen Playern.
-- **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
+- **Player-Voreinstellungen:** Autoplay, nächstes Video, Qualität, Codec (AV1/VP9/H.264), Vorausladen (30 s bis 5 min), Geschwindigkeit, Untertitel, Audiospur, Kinomodus, YouTube-Tastenkürzel.
 - **Optionales Google-Konto pro Benutzer:** nur zum Liken, Kommentieren und Schreiben im Live-Chat über die offizielle YouTube Data API.
 - **Meine Kommentare:** alle über Selftube geschriebenen und per Takeout importierten Kommentare mit ihren Antworten. Neue Antworten werden stündlich gesucht (bei Themen, in denen 30 Tage nichts passiert ist, täglich) und oben in der Leiste angezeigt.
 - **MCP-Server:** KI-Assistenten wie Claude können suchen, Transkripte lesen, Abos, Verlauf und Playlists abfragen und auf Wunsch ändern, siehe [unten](#ki-assistenten-mcp).
