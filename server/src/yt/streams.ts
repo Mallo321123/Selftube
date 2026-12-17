@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { request } from 'undici';
 import { config } from '../config.js';
 import { TtlCache } from '../util/cache.js';
+import { retryDropped } from '../util/resume.js';
 import { sql } from '../db.js';
 import { yt, ytDispatcher, resetYt } from './client.js';
 import { isBotCheck, isBotWall, onVpnRotated, reportBotSignal, rotateVpn, rotationRunning, setCanary, vpnEnabled, vpnState, waitForRotation } from './vpn.js';
@@ -150,23 +151,26 @@ function expiryOf(url: string | undefined): number {
  * its servers (load balancing) – that is normal and has to be followed.
  */
 async function fetchRange(url: string, range: string, headers: Record<string, string> = {}): Promise<Uint8Array | null> {
-  try {
-    for (let hop = 0; hop < 4; hop++) {
-      const res = await request(url, { headers: { ...headers, range: `bytes=${range}` }, dispatcher: ytDispatcher, headersTimeout: 8000, bodyTimeout: 8000 });
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        await res.body.dump();
-        const next = new URL(String(res.headers.location), url);
-        if (!/(^|\.)googlevideo\.com$/.test(next.hostname)) return null;
-        url = next.toString();
-        continue;
-      }
-      if (res.statusCode !== 200 && res.statusCode !== 206) {
-        await res.body.dump();
-        return null;
-      }
-      return new Uint8Array(await res.body.arrayBuffer());
+  // a cut connection says nothing about the URL, so it must not count as rejected
+  return retryDropped(() => fetchRangeOnce(url, range, headers)).catch(() => null);
+}
+
+async function fetchRangeOnce(url: string, range: string, headers: Record<string, string>): Promise<Uint8Array | null> {
+  for (let hop = 0; hop < 4; hop++) {
+    const res = await request(url, { headers: { ...headers, range: `bytes=${range}` }, dispatcher: ytDispatcher, headersTimeout: 8000, bodyTimeout: 8000 });
+    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+      await res.body.dump();
+      const next = new URL(String(res.headers.location), url);
+      if (!/(^|\.)googlevideo\.com$/.test(next.hostname)) return null;
+      url = next.toString();
+      continue;
     }
-  } catch {}
+    if (res.statusCode !== 200 && res.statusCode !== 206) {
+      await res.body.dump();
+      return null;
+    }
+    return new Uint8Array(await res.body.arrayBuffer());
+  }
   return null;
 }
 

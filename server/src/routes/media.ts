@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { requireAdmin, requireUser } from '../auth.js';
 import { rotateVpn, vpnState, vpnSummary } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
+import { resumeBody, retryDropped } from '../util/resume.js';
 import { ytDispatcher } from '../yt/client.js';
 import { buildDashManifest, configuredClients, getProjection, getStreams, recentSlowLoads, recordLoad, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { potStatus } from '../yt/potoken.js';
@@ -37,14 +38,16 @@ async function pipeUpstream(req: FastifyRequest, reply: FastifyReply, startUrl: 
   let url = startUrl;
   const headers: Record<string, string> = { 'user-agent': UA, accept: '*/*' };
   if (req.headers.range) headers.range = req.headers.range;
+  // seeking or a quality switch: stop the upstream request together with the client's
+  const gone = new AbortController();
+  reply.raw.once('close', () => gone.abort());
+  const opts = { headers, dispatcher: ytDispatcher, signal: gone.signal, headersTimeout: 20_000, bodyTimeout: 60_000 };
   for (let hop = 0; hop < 4; hop++) {
-    const res = await request(url, {
-      method: 'GET',
-      headers,
-      dispatcher: ytDispatcher,
-      headersTimeout: 20_000,
-      bodyTimeout: 60_000,
+    const res = await retryDropped(() => request(url, opts)).catch((e) => {
+      if (gone.signal.aborted) return null;
+      throw e;
     });
+    if (!res) return reply.hijack();
     if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
       await res.body.dump();
       const next = new URL(String(res.headers.location), url);
@@ -66,7 +69,7 @@ async function pipeUpstream(req: FastifyRequest, reply: FastifyReply, startUrl: 
     }
     reply.hijack();
     reply.raw.writeHead(res.statusCode, out);
-    await pipeline(res.body, reply.raw).catch(() => res.body.destroy());
+    await pipeline(resumeBody(url, res, opts), reply.raw).catch(() => res.body.destroy());
     return;
   }
   return reply.code(502).send({ error: 'too many redirects' });
@@ -232,7 +235,8 @@ export async function mediaRoutes(app: FastifyInstance) {
     try {
       const s = await getStreams(id, (req.query as any)?.refresh === '1');
       if (!s.hlsUrl) return reply.code(404).send({ error: 'Kein HLS verfügbar' });
-      const res = await request(s.hlsUrl, { dispatcher: ytDispatcher, headers: { 'user-agent': UA }, headersTimeout: 15_000 });
+      const hlsUrl = s.hlsUrl;
+      const res = await retryDropped(() => request(hlsUrl, { dispatcher: ytDispatcher, headers: { 'user-agent': UA }, headersTimeout: 15_000 }));
       const body = await res.body.text();
       if (res.statusCode !== 200) return reply.code(502).send({ error: `HLS HTTP ${res.statusCode}` });
       return reply.header('content-type', 'application/vnd.apple.mpegurl').header('cache-control', 'no-store').send(rewriteHls(body));

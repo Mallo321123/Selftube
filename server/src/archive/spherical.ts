@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { request } from 'undici';
 import { config } from '../config.js';
 import { ytDispatcher } from '../yt/client.js';
+import { resumeBody, retryDropped } from '../util/resume.js';
 import { encodeMesh, parseProjection } from '../yt/projection.js';
 import type { ResolvedStreams, StreamFormat } from '../yt/streams.js';
 
@@ -223,8 +224,9 @@ async function download(url: string, file: string, signal: AbortSignal, onBytes:
     while (done < total) {
       let u = url;
       let res;
+      const opts = { headers: { range: `bytes=${done}-${done + CHUNK - 1}` }, dispatcher: ytDispatcher, signal, headersTimeout: 30_000, bodyTimeout: 60_000 };
       for (let hop = 0; ; hop++) {
-        res = await request(u, { headers: { range: `bytes=${done}-${done + CHUNK - 1}` }, dispatcher: ytDispatcher, signal, headersTimeout: 30_000, bodyTimeout: 60_000 });
+        res = await retryDropped(() => request(u, opts));
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hop < 4) {
           await res.body.dump();
           u = new URL(String(res.headers.location), u).toString();
@@ -240,7 +242,7 @@ async function download(url: string, file: string, signal: AbortSignal, onBytes:
       const range = String(res.headers['content-range'] ?? '').match(/\/(\d+)$/);
       if (range) total = Number(range[1]);
       let got = 0;
-      for await (const chunk of res.body) {
+      for await (const chunk of resumeBody(u, res, opts)) {
         if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
         got += chunk.length;
         onBytes(done + got, total);

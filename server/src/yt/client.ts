@@ -2,6 +2,7 @@ import { Innertube, Platform, Log, UniversalCache } from 'youtubei.js';
 import vm from 'node:vm';
 import { ProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici';
 import { config } from '../config.js';
+import { retryDropped } from '../util/resume.js';
 
 Log.setLevel(Log.Level.NONE);
 
@@ -12,8 +13,14 @@ Platform.shim.eval = (data: { output: string }) =>
 
 export const ytDispatcher: Dispatcher | undefined = config.ytProxy ? new ProxyAgent(config.ytProxy) : undefined;
 
-/** fetch() for every request that goes to YouTube (honours YT_PROXY). */
+/** fetch() for every request that goes to YouTube (honours YT_PROXY). They only read, so cut connections are repeated. */
 export const ytFetch: typeof fetch = ((input: any, init?: any) => {
+  const body = init?.body ?? (input instanceof Request ? input.body : undefined);
+  const repeatable = body == null || typeof body === 'string';
+  return repeatable ? retryDropped(() => fetchOnce(input, init)) : fetchOnce(input, init);
+}) as any;
+
+const fetchOnce = (input: any, init?: any) => {
   if (input instanceof Request) {
     return undiciFetch(input.url, {
       method: input.method,
@@ -25,7 +32,7 @@ export const ytFetch: typeof fetch = ((input: any, init?: any) => {
     } as any);
   }
   return undiciFetch(input, { ...init, dispatcher: ytDispatcher } as any);
-}) as any;
+};
 
 let instance: Promise<Innertube> | null = null;
 let createdAt = 0;
