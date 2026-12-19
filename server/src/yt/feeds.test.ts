@@ -40,4 +40,15 @@ describe('normalizeNode', () => {
     node.metadata.metadata.metadata_rows[0].metadata_parts[1].text.text = 'Geplant für 12.12.26, 13:00';
     expect((normalizeNode(node) as any).kind).toBe('upcoming');
   });
+  it('reads views and date on channel pages, which have no channel row', () => {
+    const lock = (rows: string[][]) => ({
+      type: 'LockupView',
+      content_id: 'yZOVNRJeOmY',
+      content_type: 'VIDEO',
+      metadata: { title: { text: 'x' }, metadata: { metadata_rows: rows.map((r) => ({ metadata_parts: r.map((text) => ({ text: { text } })) })) } },
+    });
+    expect(normalizeNode(lock([['2858', 'vor 33 Min.']]))).toMatchObject({ viewsText: '2858', publishedText: 'vor 33 Min.', channelName: undefined });
+    expect(normalizeNode(lock([['Hand Tool Rescue'], ['2858', 'vor 33 Min.']]))).toMatchObject({ viewsText: '2858', publishedText: 'vor 33 Min.', channelName: 'Hand Tool Rescue' });
+    expect(normalizeNode(lock([['Hand Tool Rescue']]))).toMatchObject({ viewsText: undefined, channelName: 'Hand Tool Rescue' });
+  });
 });

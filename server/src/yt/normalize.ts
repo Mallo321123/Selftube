@@ -141,17 +141,19 @@ function lockup(n: any): FeedItem | null {
   const upcoming = badges.some((b) => /^(anstehend|upcoming|bald)$/i.test(txt(b.text) ?? ''));
   const premiere = (upcoming || isLive) && parts.flat().some((p) => /^premiere/i.test(p));
   const avatar = meta?.image?.avatar?.image ?? meta?.image?.image;
-  const second = parts[1] ?? [];
+  // [channel] then [views, date]; channel pages leave out the channel row
+  const channelRow = parts.length >= 2 || parts[0]?.length === 1 ? parts[0] : undefined;
+  const stats = (channelRow ? parts[1] : parts[0]) ?? [];
   return {
     type: 'video',
     id,
     title,
-    channelName: parts[0]?.[0],
+    channelName: channelRow?.[0],
     channelId: findChannelId(meta?.image) ?? findChannelId(meta?.metadata),
     channelAvatar: proxImg(smallest(avatar)),
     durationS: parseDuration(badgeText),
-    viewsText: second[0],
-    publishedText: second[1],
+    viewsText: stats[0],
+    publishedText: stats[1],
     kind: premiere ? 'premiere' : upcoming ? 'upcoming' : isLive ? 'live' : 'video',
     thumbnail: proxImg(best(img)),
   };
