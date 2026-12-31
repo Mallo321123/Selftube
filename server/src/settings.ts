@@ -7,6 +7,7 @@ export const settingsSchema = z.object({
     .object({
       autoplay: z.boolean().default(true),
       autoplayNext: z.boolean().default(true),
+      hoverPreview: z.boolean().default(true),
       quality: z.enum(['auto', '2160', '1440', '1080', '720', '480', '360', '240', '144']).default('auto'),
       codec: z.enum(['auto', 'av1', 'vp9', 'h264']).default('auto'),
       /** seconds loaded ahead */

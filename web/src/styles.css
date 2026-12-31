@@ -556,6 +556,66 @@ img {
   height: 100%;
   background: var(--accent);
 }
+/* video playing inside its thumbnail while the mouse rests on it; covers badges and progress */
+.hover-preview {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: #000;
+  transition: opacity 0.2s;
+}
+.hover-preview.on {
+  opacity: 1;
+}
+.hover-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.hp-mute {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  padding: 6px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  cursor: pointer;
+}
+.hp-mute:hover {
+  background: rgba(0, 0, 0, 0.85);
+}
+.hover-preview .badge {
+  bottom: 12px;
+  pointer-events: none;
+}
+/* taller than the visible line, so it is easy to hit */
+.hp-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14px;
+  display: flex;
+  align-items: flex-end;
+  touch-action: none;
+}
+.hp-bar > div {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.4);
+  transition: height 0.1s;
+}
+.hp-bar:hover > div {
+  height: 7px;
+}
+.hp-bar > div > div {
+  height: 100%;
+  background: var(--accent);
+}
 .card-meta {
   display: flex;
   gap: 12px;

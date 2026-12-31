@@ -94,6 +94,9 @@ function PlayerSettings() {
       <Row label="Nächstes Video automatisch abspielen" hint="Am Ende eines Videos startet nach kurzem Countdown das nächste">
         <Switch on={p.autoplayNext} onChange={(v) => set('player', { autoplayNext: v })} />
       </Row>
+      <Row label="Vorschau beim Darüberfahren" hint="Videos spielen stumm im Vorschaubild, wenn die Maus darauf stehen bleibt">
+        <Switch on={p.hoverPreview} onChange={(v) => set('player', { hoverPreview: v })} />
+      </Row>
       <Row label="An letzter Position fortsetzen" hint="Synchronisiert über alle Geräte">
         <Switch on={p.resume} onChange={(v) => set('player', { resume: v })} />
       </Row>

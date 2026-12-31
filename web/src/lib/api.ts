@@ -35,6 +35,7 @@ export interface Settings {
   player: {
     autoplay: boolean;
     autoplayNext: boolean;
+    hoverPreview: boolean;
     quality: 'auto' | '2160' | '1440' | '1080' | '720' | '480' | '360' | '240' | '144';
     codec: 'auto' | 'av1' | 'vp9' | 'h264';
     /** seconds loaded ahead */

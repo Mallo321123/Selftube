@@ -6,6 +6,7 @@ import { formatDuration, publishedLabel, shortThumb, thumb, viewsLabel } from '.
 import { Icon } from './Icon';
 import { Avatar, Menu, useToast } from './ui';
 import { SaveDialog } from './SaveDialog';
+import { HoverPreview, useHoverPreview } from './HoverPreview';
 import { useChannelBlock, useHideVideo } from '../lib/blocked';
 
 export const videoHref = (v: VideoItem, list?: string) => (v.kind === 'short' ? `/shorts/${v.id}` : `/watch?v=${v.id}${list ? `&list=${list}` : ''}`);
@@ -30,11 +31,12 @@ function WatchedBadge() {
   );
 }
 
-function Thumb({ v, q = 'hq' }: { v: VideoItem; q?: 'mq' | 'hq' }) {
+function Thumb({ v, q = 'hq', silent }: { v: VideoItem; q?: 'mq' | 'hq'; silent?: boolean }) {
+  const preview = useHoverPreview(v);
   const [src, setSrc] = useState(v.thumbnail ?? thumb(v.id, q));
   const ws = watchState(v);
   return (
-    <div className={`thumb ${ws?.watched ? 'is-watched' : ''}`}>
+    <div className={`thumb ${ws?.watched ? 'is-watched' : ''}`} {...preview.bind}>
       <img src={src} alt="" loading="lazy" decoding="async" onError={() => src !== thumb(v.id, 'mq') && setSrc(thumb(v.id, 'mq'))} />
       {ws?.watched && <WatchedBadge />}
       {v.kind === 'live' && !v.durationS ? (
@@ -53,6 +55,7 @@ function Thumb({ v, q = 'hq' }: { v: VideoItem; q?: 'mq' | 'hq' }) {
           <div style={{ width: `${ws.pct}%` }} />
         </div>
       )}
+      {preview.on && <HoverPreview v={v} silent={silent} />}
     </div>
   );
 }
@@ -239,7 +242,7 @@ export const CompactVideo = memo(function CompactVideo({ v }: { v: VideoItem }) 
   return (
     <div className="compact card">
       <Link to={videoHref(v)}>
-        <Thumb v={v} q="mq" />
+        <Thumb v={v} q="mq" silent />
       </Link>
       <div className="card-text">
         <Link to={videoHref(v)}>
@@ -261,10 +264,11 @@ export const CompactVideo = memo(function CompactVideo({ v }: { v: VideoItem }) 
 
 export const ShortCard = memo(function ShortCard({ v }: { v: VideoItem }) {
   const [src, setSrc] = useState(v.thumbnail ?? shortThumb(v.id));
+  const preview = useHoverPreview(v);
   const ws = watchState(v);
   return (
     <Link to={`/shorts/${v.id}`} className="short-card">
-      <div className={`thumb ${ws?.watched ? 'is-watched' : ''}`}>
+      <div className={`thumb ${ws?.watched ? 'is-watched' : ''}`} {...preview.bind}>
         <img src={src} alt="" loading="lazy" onError={() => setSrc(thumb(v.id))} />
         {ws?.watched && <WatchedBadge />}
         {ws && ws.pct > 0 && (
@@ -272,6 +276,7 @@ export const ShortCard = memo(function ShortCard({ v }: { v: VideoItem }) {
             <div style={{ width: `${ws.pct}%` }} />
           </div>
         )}
+        {preview.on && <HoverPreview v={v} />}
       </div>
       <div>
         <h3 title={v.originalTitle ? `Original: ${v.originalTitle}` : undefined} className="card-title" style={{ WebkitLineClamp: 2 }}>
