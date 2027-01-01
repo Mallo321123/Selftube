@@ -150,7 +150,9 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
   const [activeHeight, setActiveHeight] = useState<number | null>(null);
   const [audioTracks, setAudioTracks] = useState<{ language: string; label: string | null; active: boolean; roles: string[] }[]>([]);
   const [captionLang, setCaptionLang] = useState<string | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [filled, setFilled] = useState(false); // the page's own fullscreen, see toggleFullscreen
+  const fullscreen = nativeFullscreen || filled;
   const [segments, setSegments] = useState<Segment[]>([]);
   const [skipPrompt, setSkipPrompt] = useState<Segment | null>(null);
   const [sbToast, setSbToast] = useState<{ seg: Segment; from: number } | null>(null);
@@ -421,7 +423,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         setEnded(true);
       }),
     ];
-    const onFs = () => setFullscreen(document.fullscreenElement === shellRef.current);
+    const onFs = () => setNativeFullscreen(document.fullscreenElement === shellRef.current);
     document.addEventListener('fullscreenchange', onFs);
     return () => {
       offs.forEach((f) => f());
@@ -469,10 +471,44 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
     el.currentTime = Math.max(0, Math.min((Number.isFinite(el.duration) ? el.duration : Infinity) - 0.1, el.currentTime + d));
     flash(`${d > 0 ? '+' : ''}${d} s`);
   }, []);
+  // iPhones can't put the player into fullscreen, only a bare <video>. In an app on the iOS home screen
+  // the page already owns the screen, so the player fills it itself and keeps its own controls.
   const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void shellRef.current?.requestFullscreen?.().then(() => (screen.orientation as any)?.lock?.('landscape').catch(() => {}));
-  }, []);
+    if (document.fullscreenElement) return void document.exitFullscreen();
+    if (filled) return setFilled(false);
+    const shell = shellRef.current;
+    const el = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (!shell || !el) return;
+    const homeScreenApp = (navigator as { standalone?: boolean }).standalone === true; // iOS only
+    if (homeScreenApp) return setFilled(true);
+    if (shell.requestFullscreen) {
+      shell.requestFullscreen().then(
+        () => (screen.orientation as any)?.lock?.('landscape').catch(() => {}),
+        () => setFilled(true),
+      );
+      return;
+    }
+    // Safari on the iPhone: only its own player hides the address bar, but it can't show 360° or audio only
+    if (el.webkitEnterFullscreen && !sphere && !audioOnly) {
+      try {
+        return el.webkitEnterFullscreen();
+      } catch {
+        // nothing loaded yet
+      }
+    }
+    setFilled(true);
+  }, [filled, sphere, audioOnly]);
+  useEffect(() => {
+    if (!filled) return;
+    const root = document.documentElement;
+    root.classList.add('player-filled');
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFilled(false);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      root.classList.remove('player-filled');
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [filled]);
   const setVol = (v: number) => {
     const el = videoRef.current!;
     el.volume = Math.max(0, Math.min(1, v));
@@ -633,7 +669,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
   return (
     <div
       ref={shellRef}
-      className={`player-shell ${idle ? 'idle hide-cursor' : ''}`}
+      className={`player-shell ${filled ? 'filled' : ''} ${idle ? 'idle hide-cursor' : ''}`}
       onPointerMove={poke}
       onPointerLeave={() => playing && setIdle(true)}
     >

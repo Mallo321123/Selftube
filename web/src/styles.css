@@ -1301,6 +1301,34 @@ textarea.input {
 .player-shell:fullscreen {
   border-radius: 0;
 }
+/* fullscreen without the browser's help (iOS), above everything else on the page */
+.watch .player-shell.filled,
+.watch.theater .player-shell.filled {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  height: auto;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+.player-filled,
+.player-filled body {
+  overflow: hidden;
+}
+/* keep clear of notch and home bar */
+.player-shell.filled .p-controls {
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: env(safe-area-inset-bottom);
+}
+.player-shell.filled .p-title {
+  padding-top: calc(16px + env(safe-area-inset-top));
+  padding-left: max(20px, env(safe-area-inset-left));
+}
+.player-shell.filled .p-menu {
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(60px + env(safe-area-inset-bottom));
+}
 .player-shell.hide-cursor {
   cursor: none;
 }
