@@ -1595,6 +1595,19 @@ textarea.input {
 .p-spacer {
   flex: 1;
 }
+@media (max-width: 1016px) {
+  .p-theater { display: none; } /* one column: nothing to widen */
+}
+/* phones: the last button, fullscreen, must never be pushed out of the picture */
+@media (max-width: 600px) {
+  .p-row { gap: 0; }
+  .p-btn { width: 38px; }
+  .p-vol input,
+  .p-chapter { display: none; }
+  .p-time { font-size: 12px; padding: 0 4px; }
+  .p-time,
+  .p-row > .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
 .p-menu {
   position: absolute;
   right: 12px;

@@ -878,7 +878,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
             <Icon name="settings" size={24} />
           </button>
           {onTheater && !fullscreen && (
-            <button className="p-btn" aria-label="Kinomodus (t)" onClick={onTheater}>
+            <button className="p-btn p-theater" aria-label="Kinomodus (t)" onClick={onTheater}>
               <Icon name="theater" size={26} style={{ transform: theater ? 'scaleX(0.8)' : undefined }} />
             </button>
           )}
