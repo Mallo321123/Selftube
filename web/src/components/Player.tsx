@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, ApiError, type Segment, type Settings, type Storyboard, type Streams } from '../lib/api';
 import { formatDuration, thumb } from '../lib/format';
 import { frameAt } from '../lib/storyboard';
-import { getStreams, loadShaka, preferredAudio } from '../lib/streams';
+import { getStreams, loadShaka, PREFERRED_AUDIO } from '../lib/streams';
 import { maxSphereWidth, SphereView } from './SphereView';
 import { Icon } from './Icon';
 
@@ -268,7 +268,7 @@ export function Player({ video, settings, startAt, next, onNext, onPrev, theater
         },
         restrictions: { maxWidth: spherical ? maxSphereWidth() : Infinity },
         preferredVideo: CODEC_PREF[settings.player.codec].map((codec) => ({ codec })),
-        preferredAudio: preferredAudio(settings),
+        preferredAudio: PREFERRED_AUDIO,
         manifest: { dash: { ignoreMinBufferTime: true }, disableVideo: audioMode && canDropVideo },
       });
       const start = at ?? (startAt && startAt > 0 ? startAt : undefined);

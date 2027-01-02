@@ -194,6 +194,19 @@ img {
   color: var(--chip-active-fg);
 }
 
+.lang-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.lang-list .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* ---------- layout ---------- */
 .topbar {
   position: fixed;

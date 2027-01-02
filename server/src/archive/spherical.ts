@@ -208,7 +208,7 @@ export function pickFormats(s: Pick<ResolvedStreams, 'adaptive'>, maxHeight: num
   };
   const video = [...pool].sort((a, b) => h(b) - h(a) || codec(a) - codec(b) || b.bitrate - a.bitrate)[0];
   // the original track of dubbed videos
-  const original = audios.filter((f) => f.audioDefault || !f.audioLang);
+  const original = audios.filter((f) => f.audioKind === 'original' || !f.audioLang);
   const audio = [...(original.length ? original : audios)].sort((a, b) => b.bitrate - a.bitrate)[0];
   return { video, audio };
 }

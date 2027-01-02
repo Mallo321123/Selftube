@@ -81,6 +81,37 @@ function useSet() {
   return { s: settings!, set };
 }
 
+// what YouTube dubs into or what videos are commonly in
+const LANGUAGES = 'ar bg bn ca cs da de el en es et fa fi fil fr he hi hr hu id it ja ko lt lv ms nl no pl pt ro ru sk sl sr sv ta te th tr uk ur vi zh'.split(' ');
+const languageNames = new Intl.DisplayNames(['de'], { type: 'language' });
+
+const languageOptions = (extra: string[] = []) =>
+  [...new Set([...LANGUAGES, ...extra])].map((k): [string, string] => [k, languageNames.of(k) ?? k]).sort((a, b) => a[1].localeCompare(b[1], 'de'));
+
+function LanguageList({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <div className="lang-list">
+      {value.map((l) => (
+        <button key={l} className="chip" aria-label={`${languageNames.of(l)} entfernen`} onClick={() => onChange(value.filter((x) => x !== l))}>
+          {languageNames.of(l)} <Icon name="close" size={16} />
+        </button>
+      ))}
+      <select className="input" aria-label="Sprache hinzufügen" value="" onChange={(e) => onChange([...value, e.target.value])}>
+        <option value="" disabled>
+          Hinzufügen …
+        </option>
+        {languageOptions()
+          .filter(([k]) => !value.includes(k))
+          .map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+      </select>
+    </div>
+  );
+}
+
 function PlayerSettings() {
   const { s, set } = useSet();
   const p = s.player;
@@ -153,11 +184,17 @@ function PlayerSettings() {
           ))}
         </select>
       </Row>
-      <Row label="Audiospur" hint="Bei Videos mit mehreren (synchronisierten) Tonspuren">
-        <select className="input" value={p.audioLang} onChange={(e) => set('player', { audioLang: e.target.value })}>
-          <option value="original">Original</option>
-          <option value="de">Deutsch</option>
-          <option value="en">Englisch</option>
+      <Row label="Sprachen, die ich verstehe" hint="Videos in diesen Sprachen laufen immer mit der Original-Tonspur">
+        <LanguageList value={p.languages} onChange={(languages) => set('player', { languages })} />
+      </Row>
+      <Row label="Andere Sprachen übersetzen in" hint="Spielt die synchronisierte Tonspur, falls das Video eine hat – sonst das Original">
+        <select className="input" value={p.dubLang} onChange={(e) => set('player', { dubLang: e.target.value })}>
+          <option value="original">Nicht übersetzen</option>
+          {languageOptions([p.dubLang].filter((l) => l !== 'original')).map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
         </select>
       </Row>
       <Row label="Kinomodus">

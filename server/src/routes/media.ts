@@ -1,3 +1,4 @@
+import { chooseHlsAudio } from '../yt/audio.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { request } from 'undici';
 import { createHash } from 'node:crypto';
@@ -188,7 +189,7 @@ export async function mediaRoutes(app: FastifyInstance) {
         progressive: best.map((f) => ({ url: `/vp/${new URL(f.url).hostname}${new URL(f.url).pathname}${new URL(f.url).search}`, height: f.height, mime: f.mime })),
         heights: [...new Set(s.adaptive.filter((f) => f.hasVideo).map((f) => f.height ?? 0))].sort((a, b) => b - a),
         audio,
-        audioTracks: [...new Map(s.adaptive.filter((f) => f.hasAudio && f.audioLang).map((f) => [f.audioLang, { lang: f.audioLang, label: f.audioLabel, isDefault: !!f.audioDefault }])).values()],
+        audioTracks: [...new Map(s.adaptive.filter((f) => f.hasAudio && f.audioLang).map((f) => [f.audioLang, { lang: f.audioLang, label: f.audioLabel, original: f.audioKind === 'original' }])).values()],
       };
     } catch (e) {
       // YouTube fails, but the audio track is archived: better than nothing
@@ -200,12 +201,12 @@ export async function mediaRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/videos/:id/manifest.mpd', async (req, reply) => {
-    requireUser(req);
+    const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
     try {
       const s = await getStreams(id, (req.query as any)?.refresh === '1');
       if (s.adaptive.length === 0) return reply.code(404).send({ error: 'Kein DASH verfügbar' });
-      return reply.header('content-type', 'application/dash+xml').header('cache-control', 'no-store').send(buildDashManifest(s));
+      return reply.header('content-type', 'application/dash+xml').header('cache-control', 'no-store').send(buildDashManifest(s, user.settings.player));
     } catch (e) {
       return streamErrorReply(reply, e);
     }
@@ -230,7 +231,7 @@ export async function mediaRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/videos/:id/master.m3u8', async (req, reply) => {
-    requireUser(req);
+    const user = requireUser(req);
     const id = VIDEO_ID.parse((req.params as any).id);
     try {
       const s = await getStreams(id, (req.query as any)?.refresh === '1');
@@ -239,7 +240,7 @@ export async function mediaRoutes(app: FastifyInstance) {
       const res = await retryDropped(() => request(hlsUrl, { dispatcher: ytDispatcher, headers: { 'user-agent': UA }, headersTimeout: 15_000 }));
       const body = await res.body.text();
       if (res.statusCode !== 200) return reply.code(502).send({ error: `HLS HTTP ${res.statusCode}` });
-      return reply.header('content-type', 'application/vnd.apple.mpegurl').header('cache-control', 'no-store').send(rewriteHls(body));
+      return reply.header('content-type', 'application/vnd.apple.mpegurl').header('cache-control', 'no-store').send(rewriteHls(chooseHlsAudio(body, user.settings.player)));
     } catch (e) {
       return streamErrorReply(reply, e);
     }

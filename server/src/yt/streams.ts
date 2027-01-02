@@ -1,3 +1,4 @@
+import { chooseAudio, type AudioKind, type AudioPreference } from './audio.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { request } from 'undici';
@@ -28,7 +29,7 @@ export interface StreamFormat {
   audioChannels?: number;
   audioLang?: string;
   audioLabel?: string;
-  audioDefault?: boolean;
+  audioKind?: AudioKind;
   initRange?: Range;
   indexRange?: Range;
   hasVideo: boolean;
@@ -282,7 +283,8 @@ async function viaInnertube(id: string, client: string): Promise<ResolvedStreams
         audioChannels: f.audio_channels,
         audioLang: f.audio_track?.id?.split('.')[0] ?? f.language ?? undefined,
         audioLabel: f.audio_track?.display_name,
-        audioDefault: f.audio_track?.audio_is_default,
+        // not audio_is_default: that is the dub in the language of the request
+        audioKind: f.has_audio && !f.has_video ? (f.is_auto_dubbed ? 'auto-dub' : f.is_dubbed ? 'dub' : f.is_original ? 'original' : 'other') : undefined,
         initRange: f.init_range ? { start: Number(f.init_range.start), end: Number(f.init_range.end) } : undefined,
         indexRange: f.index_range ? { start: Number(f.index_range.start), end: Number(f.index_range.end) } : undefined,
         hasVideo: !!f.has_video,
@@ -386,7 +388,8 @@ async function viaYtdlp(id: string): Promise<ResolvedStreams> {
             audioSampleRate: f.asr ?? undefined,
             audioChannels: f.audio_channels ?? undefined,
             audioLang: hasVideo ? undefined : f.language ?? undefined,
-            audioDefault: hasVideo ? undefined : (f.language_preference ?? 0) >= 0,
+            // yt-dlp: 10 = original, 5 = default for the request, -10 = audio description
+            audioKind: hasVideo ? undefined : f.language_preference === 10 ? 'original' : f.language_preference === -10 ? 'other' : f.language ? 'dub' : undefined,
             initRange: r.init,
             indexRange: r.index,
             hasVideo,
@@ -603,13 +606,15 @@ export function proxVideoUrl(raw: string): string {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Builds a static DASH manifest (SegmentBase) from adaptive formats. */
-export function buildDashManifest(r: ResolvedStreams): string {
+export function buildDashManifest(r: ResolvedStreams, pref: AudioPreference): string {
   const groups = new Map<string, StreamFormat[]>();
   for (const f of r.adaptive) {
-    const key = f.hasVideo ? `v|${f.mime}|${f.codecs.split('.')[0]}` : `a|${f.mime}|${f.audioLang ?? ''}`;
+    const key = f.hasVideo ? `v|${f.mime}|${f.codecs.split('.')[0]}` : `a|${f.mime}|${f.audioLang ?? ''}|${f.audioKind ?? ''}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(f);
   }
+  const audios = r.adaptive.filter((f) => !f.hasVideo).map((f) => ({ lang: f.audioLang, kind: f.audioKind }));
+  const chosen = chooseAudio(audios, pref);
   let setId = 0;
   const sets: string[] = [];
   for (const [key, fmts] of groups) {
@@ -617,7 +622,7 @@ export function buildDashManifest(r: ResolvedStreams): string {
     const first = fmts[0];
     const lang = !isVideo && first.audioLang ? ` lang="${esc(first.audioLang)}"` : '';
     const label = !isVideo && first.audioLabel ? `<Label>${esc(first.audioLabel)}</Label>` : '';
-    const role = !isVideo && first.audioLang ? `<Role schemeIdUri="urn:mpeg:dash:role:2011" value="${first.audioDefault === false ? 'alternate' : 'main'}"/>` : '';
+    const role = !isVideo && first.audioLang ? `<Role schemeIdUri="urn:mpeg:dash:role:2011" value="${first.audioLang === chosen?.lang && first.audioKind === chosen?.kind ? 'main' : 'alternate'}"/>` : '';
     const reps = fmts
       .map((f) => {
         const attrs = isVideo
@@ -626,7 +631,7 @@ export function buildDashManifest(r: ResolvedStreams): string {
         const chan = !isVideo
           ? `<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="${f.audioChannels ?? 2}"/>`
           : '';
-        return `<Representation id="${f.itag}${f.audioLang ? `-${esc(f.audioLang)}` : ''}" codecs="${esc(f.codecs)}" bandwidth="${f.bitrate}" ${attrs}>${chan}<BaseURL>${esc(proxVideoUrl(f.url))}</BaseURL><SegmentBase indexRange="${f.indexRange!.start}-${f.indexRange!.end}"><Initialization range="${f.initRange!.start}-${f.initRange!.end}"/></SegmentBase></Representation>`;
+        return `<Representation id="${f.itag}${f.audioLang ? `-${esc(f.audioLang)}-${f.audioKind ?? ''}` : ''}" codecs="${esc(f.codecs)}" bandwidth="${f.bitrate}" ${attrs}>${chan}<BaseURL>${esc(proxVideoUrl(f.url))}</BaseURL><SegmentBase indexRange="${f.indexRange!.start}-${f.indexRange!.end}"><Initialization range="${f.initRange!.start}-${f.initRange!.end}"/></SegmentBase></Representation>`;
       })
       .join('');
     sets.push(`<AdaptationSet id="${setId++}" mimeType="${esc(first.mime)}" subsegmentAlignment="true"${lang}>${role}${label}${reps}</AdaptationSet>`);

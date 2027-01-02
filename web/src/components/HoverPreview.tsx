@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { VideoItem } from '../lib/api';
 import { useSettings } from '../lib/auth';
 import { formatDuration } from '../lib/format';
-import { getStreams, loadShaka, preferredAudio } from '../lib/streams';
+import { getStreams, loadShaka, PREFERRED_AUDIO } from '../lib/streams';
 import { Icon } from './Icon';
 
 /** Resting this long on a thumbnail starts the preview; moving across the page must not load anything. */
@@ -62,7 +62,7 @@ export function HoverPreview({ v, silent }: { v: VideoItem; /** no sound at all 
         if (cancelled) return;
         player.configure({
           abr: { enabled: true, defaultBandwidthEstimate: 4_000_000, restrictions: { maxPixels: 1280 * 720 } },
-          preferredAudio: preferredAudio(settings),
+          preferredAudio: PREFERRED_AUDIO,
           streaming: { bufferingGoal: 8, rebufferingGoal: 0.5 },
           manifest: { dash: { ignoreMinBufferTime: true } },
         });

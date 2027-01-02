@@ -1,5 +1,5 @@
 import { installCachedDecodingInfo } from './capabilities';
-import { api, type Settings, type Streams } from './api';
+import { api, type Streams } from './api';
 
 let shakaP: Promise<any> | null = null;
 export const loadShaka = (): Promise<any> =>
@@ -33,8 +33,8 @@ export function getStreams(id: string): Promise<Streams> {
 }
 
 /**
- * Shaka's audio preference. "original" must be an empty list: shaka's built-in
- * default is one empty entry, which matches every track, so it would play an
- * arbitrary (often auto-dubbed) one instead of the track marked as main.
+ * The server marks the right audio track in the manifest. The preference must be
+ * an empty list: shaka's built-in default is one empty entry, which matches every
+ * track, so it would play an arbitrary (often auto-dubbed) one.
  */
-export const preferredAudio = (s: Settings) => (s.player.audioLang !== 'original' ? [{ language: s.player.audioLang }] : []);
+export const PREFERRED_AUDIO: never[] = [];

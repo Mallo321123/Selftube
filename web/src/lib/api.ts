@@ -47,7 +47,10 @@ export interface Settings {
     captions: boolean;
     captionLang: string;
     theater: boolean;
-    audioLang: string;
+    /** languages the user understands */
+    languages: string[];
+    /** dub for all other languages, "original" = never */
+    dubLang: string;
   };
   content: { showVideos: boolean; showShorts: boolean; showLive: boolean; showPremieres: boolean; hideWatched: boolean; hideAi: boolean; relatedFromHistory: boolean };
   sponsorblock: { enabled: boolean; showInBar: boolean; categories: Record<string, SbAction> };
@@ -108,7 +111,7 @@ export interface Streams {
   hls: string | null;
   progressive: { url: string; height?: number; mime: string }[];
   heights: number[];
-  audioTracks: { lang: string; label?: string; isDefault: boolean }[];
+  audioTracks: { lang: string; label?: string; original: boolean }[];
   /** played from the server archive */
   archived?: boolean;
   /** archived audio-only file (audio mode plays it instead of YouTube) */

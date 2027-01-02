@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+const LANG = /^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$/;
 const sbAction = z.enum(['auto', 'manual', 'show', 'off']);
 
 export const settingsSchema = z.object({
@@ -19,7 +20,10 @@ export const settingsSchema = z.object({
       captions: z.boolean().default(false),
       captionLang: z.string().max(16).default('de'),
       theater: z.boolean().default(false),
-      audioLang: z.string().max(16).default('original'),
+      /** languages the user understands: their original audio is kept */
+      languages: z.array(z.string().regex(LANG)).max(50).default(['de', 'en']),
+      /** dub for videos in any other language, "original" = never */
+      dubLang: z.string().regex(LANG).default('original'),
     })
     .prefault({}),
   content: z
@@ -71,6 +75,11 @@ export type Settings = z.infer<typeof settingsSchema>;
 
 /** Merges stored (possibly outdated/partial) settings with defaults. */
 export function normalizeSettings(raw: unknown): Settings {
+  const old = (raw as any)?.player;
+  // until v0.14 there was a single "audioLang", played whenever it existed
+  if (old?.audioLang && old.audioLang !== 'original' && !old.dubLang) {
+    raw = { ...(raw as object), player: { ...old, languages: [old.audioLang], dubLang: old.audioLang } };
+  }
   const r = settingsSchema.safeParse(raw ?? {});
   return r.success ? r.data : settingsSchema.parse({});
 }

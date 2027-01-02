@@ -84,7 +84,7 @@ describe('writeProjection', () => {
 
 describe('pickFormats', () => {
   const v = (itag: number, height: number, codecs: string, mime = 'video/mp4') => ({ itag, url: `v${itag}`, mime, codecs, bitrate: height * 1000, height, hasVideo: true, hasAudio: false, spherical: true });
-  const a = (itag: number, bitrate: number, lang?: string, def?: boolean) => ({ itag, url: `a${itag}`, mime: 'audio/mp4', codecs: 'mp4a.40.2', bitrate, hasVideo: false, hasAudio: true, audioLang: lang, audioDefault: def });
+  const a = (itag: number, bitrate: number, lang?: string, def?: boolean) => ({ itag, url: `a${itag}`, mime: 'audio/mp4', codecs: 'mp4a.40.2', bitrate, hasVideo: false, hasAudio: true, audioLang: lang, audioKind: def ? ('original' as const) : def === false ? ('dub' as const) : undefined });
   const adaptive = [v(137, 1080, 'avc1.640028'), v(399, 1080, 'av01.0.08M.08'), v(401, 2160, 'av01.0.12M.08'), v(313, 2160, 'vp9', 'video/webm'), v(571, 3840, 'av01.0.16M.08'), a(140, 128_000, 'de'), a(141, 256_000, 'en', true)];
 
   it('takes the best MP4 up to the limit, H.264 first, and the original audio', () => {

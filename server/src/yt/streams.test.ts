@@ -37,7 +37,7 @@ describe('manifests', () => {
         { itag: 137, url: 'https://rr1---sn-x.googlevideo.com/videoplayback?a=1&b=2', mime: 'video/mp4', codecs: 'avc1.640028', bitrate: 1000, width: 1920, height: 1080, hasVideo: true, hasAudio: false, initRange: { start: 0, end: 10 }, indexRange: { start: 11, end: 20 } },
         { itag: 140, url: 'https://rr1---sn-x.googlevideo.com/videoplayback?a=3', mime: 'audio/mp4', codecs: 'mp4a.40.2', bitrate: 128, hasVideo: false, hasAudio: true, initRange: { start: 0, end: 10 }, indexRange: { start: 11, end: 20 } },
       ],
-    });
+    }, { languages: ['de'], dubLang: 'original' });
     expect(mpd).toContain('<BaseURL>/vp/rr1---sn-x.googlevideo.com/videoplayback?a=1&amp;b=2</BaseURL>');
     expect(mpd).toContain('indexRange="11-20"');
     expect(mpd.match(/<AdaptationSet/g)).toHaveLength(2);
