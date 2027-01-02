@@ -5,7 +5,7 @@ import { requireUser, type AuthUser } from '../auth.js';
 import { settingsSchema } from '../settings.js';
 import { allowedKinds, attachProgress, blockedChannels, dropBlocked, dropHidden, filterAi, filterKinds, invalidateBlocked, isWatched, rememberAvatars, rememberVideos, rowToItem, type VideoRow } from '../library.js';
 import { ensureChannels, refreshChannel, enrichChannel } from '../yt/feeds.js';
-import { forgetRecommendations, recommendations } from '../recommend.js';
+import { exploreMore, forgetRecommendations, recommendations } from '../recommend.js';
 import { applyDeArrow } from '../yt/community.js';
 import type { VideoItem, VideoKind } from '../yt/normalize.js';
 
@@ -68,6 +68,34 @@ export async function libraryRoutes(app: FastifyInstance) {
     return { items: await applyDeArrow(user.settings, dropAi(user.settings.content.hideAi, items)), next: items.length === q.limit ? items[items.length - 1].publishedAt : null };
   });
 
+  /** Recommendations without what the user doesn't want to see. */
+  async function presentable(user: AuthUser, recs: VideoItem[]): Promise<VideoItem[]> {
+    const s = user.settings;
+    const blocked = await blockedChannels(user.id);
+    const items = filterAi(s, await attachProgress(user.id, await dropHidden(user.id, dropBlocked(blocked, filterKinds(s, recs))))).filter((i) => !isWatched(i));
+    void rememberAvatars(items).catch(() => {});
+    return items;
+  }
+
+  // endless home page: every page looks a bit further away from the user's history
+  app.get('/api/home/more', async (req) => {
+    const user = requireUser(req);
+    const s = user.settings;
+    const q = z.object({ page: z.coerce.number().int().min(1).max(1000), token: z.string().uuid().optional() }).parse(req.query);
+    if (!s.content.relatedFromHistory) return { items: [], next: null };
+    let token = q.token;
+    const items: VideoItem[] = [];
+    let found = true;
+    // filters can empty a page, so a few more may be needed
+    for (let i = 0; i < 3 && found && items.length < 8; i++) {
+      const more = await exploreMore(user.id, token, q.page);
+      token = more.token;
+      found = more.items.length > 0;
+      items.push(...(await presentable(user, more.items)));
+    }
+    return { items: await applyDeArrow(s, items), next: found ? token : null };
+  });
+
   app.get('/api/home', async (req) => {
     const user = requireUser(req);
     const s = user.settings;
@@ -79,9 +107,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     ]);
     const subs = dropAi(s.content.hideAi, subsRaw);
     const shorts = dropAi(s.content.hideAi, shortsRaw);
-    const blocked = await blockedChannels(user.id);
-    const recItems = filterAi(s, await attachProgress(user.id, await dropHidden(user.id, dropBlocked(blocked, filterKinds(s, recs))))).filter((i) => !isWatched(i));
-    void rememberAvatars(recItems).catch(() => {});
+    const recItems = await presentable(user, recs);
     // interleave: 2 subscription videos, 1 recommendation
     const items: VideoItem[] = [];
     const seen = new Set<string>();

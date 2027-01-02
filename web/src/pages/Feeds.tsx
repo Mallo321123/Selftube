@@ -52,12 +52,23 @@ export function Home() {
   const [chip, setChip] = useState<'all' | 'video' | 'live'>('all');
   const home = useQuery({ queryKey: ['home'], queryFn: () => api<{ items: VideoItem[]; shorts: VideoItem[] }>('/api/home'), staleTime: 2 * 60_000 });
   const more = useFeed(chip === 'all' ? 'video' : chip);
+  // Every page looks further away from the history. Never refetched: that would load all pages again.
+  const explore = useInfiniteQuery({
+    queryKey: ['home-more'],
+    queryFn: ({ pageParam: p }) => api<{ items: VideoItem[]; next: string | null }>(`/api/home/more?page=${p.page}${p.token ? `&token=${p.token}` : ''}`),
+    initialPageParam: { page: 1, token: '' },
+    getNextPageParam: (last, pages) => (last.next ? { page: pages.length + 1, token: last.next } : undefined),
+    enabled: false, // starts when the end of the page comes near
+    staleTime: Infinity,
+  });
+  const explored = explore.data?.pages.length ?? 0;
+  const exploreEnd = !settings.content.relatedFromHistory || (explored > 0 && !explore.hasNextPage);
   const chips: [typeof chip, string][] = [['all', 'Alle'], ...(settings.content.showVideos ? [['video', 'Neue Videos'] as [typeof chip, string]] : []), ...(settings.content.showLive || settings.content.showPremieres ? [['live', 'Live'] as [typeof chip, string]] : [])];
 
   const seen = new Set<string>();
   let items: VideoItem[] = [];
   if (chip === 'all') {
-    for (const v of home.data?.items ?? []) if (!seen.has(v.id)) (seen.add(v.id), items.push(v));
+    for (const v of [...(home.data?.items ?? []), ...(explore.data?.pages.flatMap((p) => p.items) ?? [])]) if (!seen.has(v.id)) (seen.add(v.id), items.push(v));
   } else {
     items = more.data?.pages.flatMap((p) => p.items) ?? [];
   }
@@ -96,7 +107,15 @@ export function Home() {
               {more.isFetching && <Spinner />}
             </>
           )}
-          {chip === 'all' && (
+          {chip === 'all' && !exploreEnd && !explore.error && (
+            <>
+              {/* the key looks again after each page, in case it didn't fill the screen */}
+              <Sentinel key={explored} onVisible={() => !explore.isFetching && void explore.fetchNextPage()} />
+              {explore.isFetching && <Spinner />}
+            </>
+          )}
+          {chip === 'all' && explore.error && !explore.isFetching && <ErrorBox error={explore.error} retry={() => explore.fetchNextPage()} />}
+          {chip === 'all' && exploreEnd && (
             <div style={{ textAlign: 'center', margin: '32px 0' }}>
               <Link to="/feed/subscriptions" className="pill">
                 Alle neuen Videos aus deinen Abos

@@ -1,6 +1,8 @@
 // Recommendations without Google: related videos of what the user really
 // watched, weighted by how much they liked the source and the channel.
+// Scrolling on the home page keeps exploring from there (see Explorer).
 
+import { randomUUID } from 'node:crypto';
 import { sql } from './db.js';
 import { mapLimit, TtlCache } from './util/cache.js';
 import { getVideoDetails } from './yt/info.js';
@@ -117,13 +119,174 @@ export function rank(lists: { seed: Seed; items: VideoItem[] }[], affinity: Map<
   return out;
 }
 
-const recCache = new TtlCache<VideoItem[]>(500, 60 * 60_000);
+/** Videos per page while scrolling, and related lists fetched for each page. */
+const PAGE = 24;
+const PAGE_SEEDS = 4;
+/** Finds further away aren't used as sources: a longer chain gets stuck in a single corner of YouTube. */
+const MAX_HOP = 3;
+
+interface Found {
+  item: VideoItem;
+  score: number;
+  /** steps away from the user's own history: 1 = related to something watched */
+  hop: number;
+}
+
+interface PageSeed {
+  id: string;
+  channelId: string | null;
+  hop: number;
+}
+
+/** One user's way down the home page: what was found, shown and already used as a source. */
+export interface Explorer {
+  pool: Map<string, Found>;
+  shown: Set<string>;
+  /** possible sources: everything found so far */
+  found: Map<string, PageSeed>;
+  history: { id: string; channelId: string | null; at: number; liking: number }[];
+  usedSeeds: Set<string>;
+  seedChannels: Map<string, number>;
+  shownChannels: Map<string, number>;
+  affinity: Map<string, number>;
+}
+
+const channelOf = (v: VideoItem) => v.channelId ?? v.channelName ?? v.id;
+const count = (m: Map<string, number>, key: string) => m.set(key, (m.get(key) ?? 0) + 1);
+
+function weightedPick<T>(items: T[], weight: (t: T) => number, random: () => number): T | undefined {
+  const weights = items.map(weight);
+  let x = random() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < items.length; i++) if ((x -= weights[i]) < 0) return items[i];
+  return items[items.length - 1];
+}
+
+/**
+ * The sources for a page. The further down, the older the interests that count,
+ * and the more sources are finds instead of watched videos. At least one stays
+ * with the history, so the page doesn't drift off into what everybody watches.
+ */
+export function pageSeeds(ex: Explorer, level: number, now: number, random: () => number = Math.random): PageSeed[] {
+  const fresh = (channelId: string | null) => 0.3 ** (ex.seedChannels.get(channelId ?? '') ?? 0);
+  const halfLife = 14 * 2 ** Math.min(level, 8);
+  const fromHistory = () => {
+    const c = weightedPick(
+      ex.history.filter((h) => !ex.usedSeeds.has(h.id)),
+      (h) => h.liking * (0.01 + decay(now, h.at, halfLife)) * fresh(h.channelId),
+      random,
+    );
+    return c && { id: c.id, channelId: c.channelId, hop: 0 };
+  };
+  const fromFinds = () =>
+    weightedPick(
+      [...ex.found.values()].filter((f) => f.hop <= MAX_HOP && !ex.usedSeeds.has(f.id) && (ex.affinity.get(f.channelId ?? '') ?? 0) >= 0),
+      (f) => f.hop ** Math.min(1, level / 6) * fresh(f.channelId),
+      random,
+    );
+  const finds = Math.min(PAGE_SEEDS - 1, Math.ceil(level / 2));
+  const out: PageSeed[] = [];
+  for (let i = 0; i < PAGE_SEEDS; i++) {
+    const s = i < finds ? (fromFinds() ?? fromHistory()) : (fromHistory() ?? fromFinds());
+    if (!s) break;
+    ex.usedSeeds.add(s.id);
+    if (s.channelId) count(ex.seedChannels, s.channelId);
+    out.push(s);
+  }
+  return out;
+}
+
+export function addFinds(ex: Explorer, hop: number, items: VideoItem[]): void {
+  items.slice(0, 25).forEach((item, i) => {
+    if (!ex.found.has(item.id)) ex.found.set(item.id, { id: item.id, channelId: item.channelId ?? null, hop });
+    if (ex.shown.has(item.id)) return;
+    const f = ex.pool.get(item.id) ?? { item, score: 0, hop };
+    f.score += 1 / (i + 4);
+    ex.pool.set(item.id, f);
+  });
+}
+
+/** The next videos. Further down, distant finds gain and the liked channels lose their lead. */
+export function takePage(ex: Explorer, level: number): VideoItem[] {
+  const value = (f: Found) => {
+    const a = ex.affinity.get(f.item.channelId ?? '') ?? 0;
+    const liking = Math.max(0.05, 1 + (a > 0 ? a / (1 + level / 2) : a));
+    return f.score * liking * (1 + (f.hop - 1) * Math.min(level, 6) * 0.1) * 0.5 ** (ex.shownChannels.get(channelOf(f.item)) ?? 0);
+  };
+  const out: VideoItem[] = [];
+  while (ex.pool.size && out.length < PAGE) {
+    let best: Found | undefined;
+    let bestValue = -1;
+    for (const f of ex.pool.values()) {
+      const x = value(f);
+      if (x > bestValue) (best = f), (bestValue = x);
+    }
+    ex.pool.delete(best!.item.id);
+    ex.shown.add(best!.item.id);
+    count(ex.shownChannels, channelOf(best!.item));
+    out.push({ ...best!.item });
+  }
+  return out;
+}
+
+const related = (id: string): Promise<VideoItem[] | null> =>
+  getVideoDetails(id).then(
+    (d) => d.related.filter((i): i is VideoItem => i.type === 'video'),
+    () => null,
+  );
+
+interface Base {
+  items: VideoItem[];
+  lists: { seed: Seed; items: VideoItem[] }[];
+  history: Explorer['history'];
+  hidden: string[];
+  affinity: Map<string, number>;
+}
+
+const recCache = new TtlCache<Base>(500, 60 * 60_000);
+const explorers = new TtlCache<Explorer>(200, 2 * 60 * 60_000);
+
 
 export function forgetRecommendations(userId: number): void {
   recCache.delete(String(userId));
 }
 
-export function recommendations(userId: number): Promise<VideoItem[]> {
+function newExplorer(base: Base): Explorer {
+  const ex: Explorer = {
+    pool: new Map(),
+    shown: new Set([...base.items.map((i) => i.id), ...base.history.map((h) => h.id), ...base.hidden]),
+    found: new Map(),
+    history: base.history.filter((h) => h.liking > 0),
+    usedSeeds: new Set([...base.lists.map((l) => l.seed.id), ...base.hidden]),
+    seedChannels: new Map(),
+    shownChannels: new Map(),
+    affinity: base.affinity,
+  };
+  for (const i of base.items) count(ex.shownChannels, channelOf(i));
+  for (const l of base.lists) addFinds(ex, 1, l.items);
+  return ex;
+}
+
+/**
+ * More recommendations for page `level` (1, 2, …) below the first ones. `token`
+ * continues where the last page stopped; an unknown one (restart) starts anew.
+ */
+export async function exploreMore(userId: number, token: string | undefined, level: number): Promise<{ items: VideoItem[]; token: string }> {
+  const id = token ?? randomUUID();
+  const key = `${userId}:${id}`;
+  const ex = explorers.get(key) ?? newExplorer(await baseFor(userId));
+  explorers.set(key, ex);
+  const seeds = pageSeeds(ex, level, Date.now());
+  const lists = await mapLimit(seeds, PAGE_SEEDS, (s) => related(s.id));
+  lists.forEach((items, i) => items && addFinds(ex, seeds[i].hop + 1, items));
+  if (seeds.length && lists.every((l) => !l) && ex.pool.size === 0) {
+    throw Object.assign(new Error('YouTube antwortet gerade nicht'), { statusCode: 502 });
+  }
+  return { items: takePage(ex, level), token: id };
+}
+
+export const recommendations = (userId: number): Promise<VideoItem[]> => baseFor(userId).then((b) => b.items);
+
+function baseFor(userId: number): Promise<Base> {
   return recCache.wrap(
     String(userId),
     async () => {
@@ -138,19 +301,22 @@ export function recommendations(userId: number): Promise<VideoItem[]> {
         ORDER BY h.last_watched_at DESC LIMIT 400`;
       const hidden = await sql<{ video_id: string; channel_id: string | null; created_at: Date }[]>`
         SELECT video_id, channel_id, created_at FROM hidden_videos WHERE user_id = ${userId}`;
+      const blocked = await sql<{ channel_id: string }[]>`SELECT channel_id FROM blocked_channels WHERE user_id = ${userId}`;
       const now = Date.now();
       const watched = rows.map((r) => ({ id: r.id, channelId: r.channel_id, at: r.at.getTime(), pos: r.pos, dur: r.dur, seconds: r.seconds, liked: r.liked }));
       const affinity = channelAffinity(watched, hidden.map((h) => ({ channelId: h.channel_id, at: h.created_at.getTime() })), now);
+      for (const b of blocked) affinity.set(b.channel_id, -1); // not even as a source
       const seeds = pickSeeds(watched, new Set(hidden.map((h) => h.video_id)), now);
       const lists = await mapLimit(seeds, 4, async (seed) => ({
         seed,
-        items: await getVideoDetails(seed.id).then(
-          (d) => d.related.filter((i): i is VideoItem => i.type === 'video'),
-          () => [] as VideoItem[],
-        ),
+        items: (await related(seed.id)) ?? [],
       }));
-      return rank(lists, affinity);
+      const history = watched.map((w) => {
+        const e = engagement(w, now);
+        return { id: w.id, channelId: w.channelId, at: w.at, liking: e === -1 ? 0 : (e ?? 0.3) };
+      });
+      return { items: rank(lists, affinity), lists, history, hidden: hidden.map((h) => h.video_id), affinity };
     },
-    (v) => (v.length ? 60 : 2) * 60_000, // YouTube didn't answer: try again soon
+    (v) => (v.items.length ? 60 : 2) * 60_000, // YouTube didn't answer: try again soon
   );
 }
