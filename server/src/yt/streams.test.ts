@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
-import { buildDashManifest, parseMp4Ranges, probe, rewriteHls } from './streams.js';
+import { buildDashManifest, parseMp4Ranges, probe, realSegmentPath, rewriteHls } from './streams.js';
 
 function box(type: string, payload: number): Uint8Array {
   const b = new Uint8Array(8 + payload);
@@ -46,6 +46,26 @@ describe('manifests', () => {
     const out = rewriteHls('#EXTM3U\n#EXT-X-MAP:URI="https://a.googlevideo.com/init"\nhttps://b.googlevideo.com/seg/1.ts\n');
     expect(out).toContain('URI="/vp/a.googlevideo.com/init"');
     expect(out).toContain('\n/vp/b.googlevideo.com/seg/1.ts');
+  });
+});
+
+describe('HLS segments', () => {
+  const seg = 'https://a.googlevideo.com/videoplayback/id/1/file/seg.ts';
+  const line = (body: string) => rewriteHls(body).split('\n').at(-1)!;
+  it('names MP4 segments as such and finds the way back', () => {
+    const out = line(`#EXTM3U\n#EXT-X-MAP:URI="https://a.googlevideo.com/init"\n${seg}`);
+    expect(out).toBe('/vp/a.googlevideo.com/videoplayback/id/1/file/seg.ts.mp4');
+    expect(realSegmentPath(out)).toBe('/vp/a.googlevideo.com/videoplayback/id/1/file/seg.ts');
+    expect(realSegmentPath('/x/file/seg.ts.mp4?a=1')).toBe('/x/file/seg.ts?a=1');
+  });
+  it('names AAC segments as such', () => {
+    const out = line('#EXTM3U\nhttps://a.googlevideo.com/videoplayback/itag/234/file/seg.ts');
+    expect(out).toBe('/vp/a.googlevideo.com/videoplayback/itag/234/file/seg.ts.aac');
+    expect(realSegmentPath(out)).toBe('/vp/a.googlevideo.com/videoplayback/itag/234/file/seg.ts');
+  });
+  it('leaves real TS segments alone', () => {
+    expect(line(`#EXTM3U\n${seg}`)).toBe('/vp/a.googlevideo.com/videoplayback/id/1/file/seg.ts');
+    expect(realSegmentPath('/x/file/seg.ts')).toBe('/x/file/seg.ts');
   });
 });
 

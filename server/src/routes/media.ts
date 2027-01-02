@@ -12,7 +12,7 @@ import { rotateVpn, vpnState, vpnSummary } from '../yt/vpn.js';
 import { TtlCache } from '../util/cache.js';
 import { resumeBody, retryDropped } from '../util/resume.js';
 import { ytDispatcher } from '../yt/client.js';
-import { buildDashManifest, configuredClients, getProjection, getStreams, recentSlowLoads, recordLoad, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
+import { buildDashManifest, configuredClients, getProjection, getStreams, recentSlowLoads, recordLoad, realSegmentPath, rewriteHls, StreamError, streamHealth } from '../yt/streams.js';
 import { potStatus } from '../yt/potoken.js';
 import { getComments, getReplies } from '../yt/info.js';
 import { chatReplay, liveChat } from '../yt/livechat.js';
@@ -273,7 +273,7 @@ export async function mediaRoutes(app: FastifyInstance) {
     requireUser(req);
     const host = (req.params as any).host as string;
     if (!VP_HOST.test(host)) return reply.code(400).send({ error: 'host not allowed' });
-    const rest = req.url.slice(`/vp/${host}`.length);
+    const rest = realSegmentPath(req.url.slice(`/vp/${host}`.length));
     return pipeUpstream(req, reply, `https://${host}${rest}`, VP_HOST, 'private, max-age=3600');
   });
 

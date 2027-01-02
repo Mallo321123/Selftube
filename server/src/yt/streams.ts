@@ -639,12 +639,25 @@ export function buildDashManifest(r: ResolvedStreams, pref: AudioPreference): st
   return `<?xml version="1.0" encoding="UTF-8"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" type="static" minBufferTime="PT1.5S" mediaPresentationDuration="PT${r.durationS}S"><Period>${sets.join('')}</Period></MPD>`;
 }
 
+/**
+ * YouTube calls every HLS segment "seg.ts", whatever it is. Shaka trusts the
+ * extension: MP4 segments (VP9) fail with error 3015, and with plain AAC audio
+ * the video never starts. So these get their real extension, which the proxy
+ * removes again, see realSegmentPath().
+ */
+const SEGMENT = /\/file\/seg\.ts(?=$|\?)/;
+/** itags of the audio tracks, always plain AAC */
+const AAC_ITAG = /\/itag\/23[34]\//;
+export const realSegmentPath = (path: string) => path.replace(/(\/file\/seg\.ts)\.(mp4|aac)(?=$|\?)/, '$1');
+
 /** Rewrites absolute URLs in an HLS playlist to our proxy. */
 export function rewriteHls(body: string): string {
+  const mp4 = body.includes('#EXT-X-MAP:'); // only MP4 has a separate header
+  const extension = (url: string) => (mp4 ? '.mp4' : AAC_ITAG.test(url) ? '.aac' : '');
   return body
     .split('\n')
     .map((line) => {
-      if (line.startsWith('https://')) return proxVideoUrlSafe(line.trim());
+      if (line.startsWith('https://')) return proxVideoUrlSafe(line.trim()).replace(SEGMENT, `$&${extension(line)}`);
       if (line.includes('URI="https://')) return line.replace(/URI="(https:\/\/[^"]+)"/g, (_, u) => `URI="${proxVideoUrlSafe(u)}"`);
       return line;
     })
